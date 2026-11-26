@@ -9,6 +9,8 @@ CREATE TABLE devices (
 CREATE TABLE roots (
     id              INTEGER PRIMARY KEY,
     local_path      TEXT NOT NULL UNIQUE,
+    share_id        BLOB NOT NULL UNIQUE
+                    CHECK ( length(share_id) = 16 ),
 
     has_snapshot    INTEGER NOT NULL DEFAULT 0
                     CHECK (has_snapshot IN (0, 1) )

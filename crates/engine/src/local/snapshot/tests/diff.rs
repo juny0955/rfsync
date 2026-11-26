@@ -155,8 +155,7 @@ fn 이미_삭제된_파일을_다시_삭제됐다고_보고하지_않는다() ->
 }
 
 #[test]
-fn 다시_만든_파일은_내용이_같아도_수정됐다고_보고한다()
--> Result<(), Box<dyn Error>> {
+fn 다시_만든_파일은_내용이_같아도_수정됐다고_보고한다() -> Result<(), Box<dyn Error>> {
     let dir = test_dir()?;
     let root = dir.join("root");
     let db = dir.join("snapshot.db");

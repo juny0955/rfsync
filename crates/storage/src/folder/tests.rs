@@ -6,8 +6,8 @@ use std::path::Path;
 #[test]
 fn 선택한_루트에서_대상_폴더와_하위_폴더만_조회한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/first")?;
-    let other_root = insert_root(&conn, "/second")?;
+    let root_id = insert_root(&conn, "/first", [0u8; 16])?;
+    let other_root = insert_root(&conn, "/second", [1u8; 16])?;
     let root_folder = insert_folder(&conn, root_id, "")?;
     let docs = insert_folder(&conn, root_id, "docs")?;
     let work = insert_folder(&conn, root_id, "docs/work")?;
@@ -40,7 +40,7 @@ fn 선택한_루트에서_대상_폴더와_하위_폴더만_조회한다() -> Re
 #[test]
 fn 폴더_경로의_특수문자를_그대로_취급한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     insert_folder(&conn, root_id, "문서%_")?;
     insert_folder(&conn, root_id, "문서%_/하위")?;
     insert_folder(&conn, root_id, "문서abc/하위")?;
@@ -57,8 +57,8 @@ fn 폴더_경로의_특수문자를_그대로_취급한다() -> Result<(), Box<d
 #[test]
 fn 선택한_루트에서_경로로_폴더를_조회한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let first_root = insert_root(&conn, "/first")?;
-    let second_root = insert_root(&conn, "/second")?;
+    let first_root = insert_root(&conn, "/first", [0u8; 16])?;
+    let second_root = insert_root(&conn, "/second", [1u8; 16])?;
     let root_folder_id = insert_folder(&conn, first_root, "")?;
     insert_folder(&conn, first_root, "docs")?;
     let folder_id = insert_folder(&conn, second_root, "docs")?;
@@ -81,7 +81,7 @@ fn 선택한_루트에서_경로로_폴더를_조회한다() -> Result<(), Box<d
 #[test]
 fn 폴더와_그_파일은_삭제하고_다른_폴더는_남겨둔다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "photos")?;
     let nested_id = insert_folder(&conn, root_id, "photos/trip")?;
     for id in [folder_id, nested_id] {
@@ -123,7 +123,7 @@ fn 폴더가_없으면_거짓을_반환한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 폴더_삭제를_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Error>> {
     let mut conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "photos")?;
     insert_file(
         &conn,
@@ -155,8 +155,8 @@ fn 폴더_삭제를_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Erro
 #[test]
 fn 선택한_루트의_폴더만_조회한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
-    let other_root_id = insert_root(&conn, "/other")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
+    let other_root_id = insert_root(&conn, "/other", [1u8; 16])?;
     let root_folder_id = insert_folder(&conn, root_id, "")?;
     let nested_id = insert_folder(&conn, root_id, "photos/trip")?;
     insert_folder(&conn, other_root_id, "other")?;
@@ -188,8 +188,8 @@ fn 선택한_루트의_폴더만_조회한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 루트와_상대_경로를_함께_폴더로_저장한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
-    let other_root_id = insert_root(&conn, "/other")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
+    let other_root_id = insert_root(&conn, "/other", [1u8; 16])?;
 
     let root_folder_id = insert_folder(&conn, root_id, "")?;
     let folder_id = insert_folder(&conn, root_id, "photos/trip")?;
@@ -216,7 +216,7 @@ fn 루트와_상대_경로를_함께_폴더로_저장한다() -> Result<(), Box<
 #[test]
 fn 같은_루트의_중복_폴더는_거부한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [1u8; 16])?;
     insert_folder(&conn, root_id, "photos")?;
 
     let result = insert_folder(&conn, root_id, "photos");
@@ -242,7 +242,7 @@ fn 없는_루트의_폴더는_거부한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 폴더_저장을_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Error>> {
     let mut conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
 
     let tx = conn.transaction()?;
     insert_folder(&tx, root_id, "photos")?;

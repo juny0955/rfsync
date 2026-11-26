@@ -7,8 +7,7 @@ use rfsync_engine::error::EngineError;
 use rfsync_storage::error::StorageError;
 
 #[test]
-fn 정규화된_루트_경로를_초기_스냅샷과_함께_등록하고_id를_반환한다() -> Result<(), Box<dyn Error>>
-{
+fn 정규화된_루트_경로를_초기_스냅샷과_함께_등록하고_id를_반환한다() -> Result<(), Box<dyn Error>> {
     let test_dir = std::env::temp_dir().join(format!(
         "rfsync-core-{}-{}",
         std::process::id(),

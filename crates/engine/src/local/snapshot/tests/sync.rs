@@ -7,6 +7,7 @@ use std::{
 };
 
 use rfsync_protocol::{Causality, VersionVector};
+use uuid::Uuid;
 
 use super::{
     create_initial_snapshot_for_test, sync_path_for_test, sync_root_for_test, test_device,
@@ -38,6 +39,7 @@ impl Fixture {
         let root_id = rfsync_storage::insert_root(
             &conn,
             root.canonicalize()?.to_str().ok_or("non-UTF-8 test path")?,
+            *Uuid::new_v4().as_bytes(),
         )?;
         Ok(Self {
             dir,
@@ -273,8 +275,7 @@ fn 초기화되지_않은_루트의_동기화는_거부한다() -> Result<(), Bo
 }
 
 #[test]
-fn 파일을_삭제하면_톰스톤을_남기고_다시_만들면_같은_행을_되살린다()
--> Result<(), Box<dyn Error>> {
+fn 파일을_삭제하면_톰스톤을_남기고_다시_만들면_같은_행을_되살린다() -> Result<(), Box<dyn Error>> {
     let f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"hello")?;
     create_initial_snapshot_for_test(f.root_id, &f.db)?;
@@ -571,8 +572,7 @@ fn peer_version(times: u32) -> VersionVector {
 }
 
 #[test]
-fn 받은_파일은_sync_path와_sync_root_모두_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>>
-{
+fn 받은_파일은_sync_path와_sync_root_모두_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>> {
     let f = Fixture::new()?;
     fs::create_dir(f.root.join("docs"))?;
     create_initial_snapshot_for_test(f.root_id, &f.db)?;
@@ -596,8 +596,8 @@ fn 받은_파일은_sync_path와_sync_root_모두_피어의_버전을_유지한�
 }
 
 #[test]
-fn 받은_파일을_다시_수정하면_피어의_이력을_합치고_내_카운터를_올린다()
--> Result<(), Box<dyn Error>> {
+fn 받은_파일을_다시_수정하면_피어의_이력을_합치고_내_카운터를_올린다() -> Result<(), Box<dyn Error>>
+{
     let f = Fixture::new()?;
     create_initial_snapshot_for_test(f.root_id, &f.db)?;
     fs::write(f.root.join("memo"), b"received")?;
@@ -615,8 +615,7 @@ fn 받은_파일을_다시_수정하면_피어의_이력을_합치고_내_카운
 }
 
 #[test]
-fn 내용과_맞지_않는_대기_기록은_그대로_둔다() -> Result<(), Box<dyn Error>>
-{
+fn 내용과_맞지_않는_대기_기록은_그대로_둔다() -> Result<(), Box<dyn Error>> {
     let f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
     create_initial_snapshot_for_test(f.root_id, &f.db)?;
@@ -648,8 +647,7 @@ fn 삭제_이벤트는_내용_대기_기록을_소비하지_않는다() -> Resul
 }
 
 #[test]
-fn 피어가_삭제해서_지워진_파일은_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>>
-{
+fn 피어가_삭제해서_지워진_파일은_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>> {
     let f = Fixture::new()?;
     fs::create_dir(f.root.join("docs"))?;
     fs::write(f.root.join("docs/by_path"), b"a")?;

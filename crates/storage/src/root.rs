@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StorageError;
 
@@ -6,11 +6,12 @@ use crate::error::StorageError;
 pub struct Root {
     pub id: i64,
     pub local_path: String,
+    pub share_id: [u8; 16],
     pub has_snapshot: bool,
 }
 
 // SELECT 컬럼 목록. row_to_root의 인덱스 순서와 맞아야 한다.
-const ROOT_COLUMNS: &str = "id, local_path, has_snapshot";
+const ROOT_COLUMNS: &str = "id, local_path, share_id, has_snapshot";
 
 // 임시: 루트가 하나뿐이라고 가정해 정렬을 보장하지 않는다. 공유 모델(share_id)을 넣을 때 다시 설계한다.
 pub fn list_roots(conn: &Connection) -> Result<Vec<Root>, StorageError> {
@@ -21,12 +22,16 @@ pub fn list_roots(conn: &Connection) -> Result<Vec<Root>, StorageError> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-pub fn insert_root(conn: &Connection, local_path: &str) -> Result<i64, StorageError> {
+pub fn insert_root(
+    conn: &Connection,
+    local_path: &str,
+    share_id: [u8; 16],
+) -> Result<i64, StorageError> {
     conn.query_row(
-        "INSERT INTO roots (local_path)
-         VALUES (?1)
+        "INSERT INTO roots (local_path, share_id)
+         VALUES (?1, ?2)
          ON CONFLICT(local_path) DO NOTHING RETURNING id",
-        [local_path],
+        params![local_path, share_id],
         |row| row.get(0),
     )
     .optional()?
@@ -66,7 +71,8 @@ fn row_to_root(row: &rusqlite::Row<'_>) -> rusqlite::Result<Root> {
     Ok(Root {
         id: row.get(0)?,
         local_path: row.get(1)?,
-        has_snapshot: row.get(2)?,
+        share_id: row.get(2)?,
+        has_snapshot: row.get(3)?,
     })
 }
 

@@ -11,6 +11,7 @@ rfsync-protocol = { path = "../protocol" }
 rfsync-ipc = { path = "../ipc", features = ["async"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tempfile = "3.27.0"
+uuid = { version = "1.29.3", features = ["v4"] }
 thiserror.workspace = true
 blake3.workspace = true
 tracing.workspace = true

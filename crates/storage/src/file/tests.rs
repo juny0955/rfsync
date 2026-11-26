@@ -20,8 +20,8 @@ fn sample_file(folder_id: i64) -> File {
 #[test]
 fn 선택한_루트에서_폴더와_이름으로_파일을_조회한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let first_root = insert_root(&conn, "/first")?;
-    let second_root = insert_root(&conn, "/second")?;
+    let first_root = insert_root(&conn, "/first", [0u8; 16])?;
+    let second_root = insert_root(&conn, "/second", [1u8; 16])?;
     let first_folder = insert_folder(&conn, first_root, "docs")?;
     let second_folder = insert_folder(&conn, second_root, "docs")?;
     insert_file(&conn, &sample_file(first_folder))?;
@@ -44,7 +44,7 @@ fn 선택한_루트에서_폴더와_이름으로_파일을_조회한다() -> Res
 #[test]
 fn 파일이나_폴더나_루트가_없으면_없음을_반환한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root = insert_root(&conn, "/example")?;
+    let root = insert_root(&conn, "/example", [0u8; 16])?;
     let folder = insert_folder(&conn, root, "")?;
     let id = insert_file(&conn, &sample_file(folder))?;
 
@@ -61,7 +61,7 @@ fn 파일이나_폴더나_루트가_없으면_없음을_반환한다() -> Result
 #[test]
 fn 버전_바이트를_저장하고_갱신한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let mut file = sample_file(folder_id);
     file.version = vec![1, 2, 3];
@@ -94,7 +94,7 @@ fn 버전_바이트를_저장하고_갱신한다() -> Result<(), Box<dyn Error>>
 #[test]
 fn 선택한_파일을_갱신한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let new_folder_id = insert_folder(&conn, root_id, "nested")?;
     let mut file = sample_file(folder_id);
@@ -151,7 +151,7 @@ fn 갱신할_파일이_없으면_거짓을_반환한다() -> Result<(), Box<dyn 
 #[test]
 fn 없는_폴더로_갱신하면_파일을_바꾸지_않고_거부한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let mut file = sample_file(folder_id);
     file.id = insert_file(&conn, &file)?;
@@ -175,7 +175,7 @@ fn 없는_폴더로_갱신하면_파일을_바꾸지_않고_거부한다() -> Re
 #[test]
 fn 파일_갱신을_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Error>> {
     let mut conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let mut file = sample_file(folder_id);
     file.id = insert_file(&conn, &file)?;
@@ -194,7 +194,7 @@ fn 파일_갱신을_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Erro
 #[test]
 fn 선택한_파일만_삭제로_표시하고_그_버전만_갱신한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let mut file = sample_file(folder_id);
     file.version = vec![1];
@@ -225,7 +225,7 @@ fn 선택한_파일만_삭제로_표시하고_그_버전만_갱신한다() -> Re
 #[test]
 fn 선택한_파일만_삭제한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let file_id = insert_file(&conn, &sample_file(folder_id))?;
     let mut other = sample_file(folder_id);
@@ -251,7 +251,7 @@ fn 파일이_없으면_거짓을_반환한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 파일_삭제를_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Error>> {
     let mut conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let file_id = insert_file(&conn, &sample_file(folder_id))?;
 
@@ -268,8 +268,8 @@ fn 파일_삭제를_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Erro
 #[test]
 fn 선택한_루트의_파일만_조회한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
-    let other_root_id = insert_root(&conn, "/other")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
+    let other_root_id = insert_root(&conn, "/other", [1u8; 16])?;
     let root_folder_id = insert_folder(&conn, root_id, "")?;
     let nested_folder_id = insert_folder(&conn, root_id, "nested")?;
     let other_folder_id = insert_folder(&conn, other_root_id, "")?;
@@ -307,7 +307,7 @@ fn 선택한_루트의_파일만_조회한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 메타데이터와_함께_파일을_추가하고_id를_반환한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let file = sample_file(folder_id);
 
@@ -347,7 +347,7 @@ fn 없는_폴더의_파일은_거부한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 같은_폴더의_중복_파일은_거부한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example")?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
     let folder_id = insert_folder(&conn, root_id, "")?;
     let file = sample_file(folder_id);
     insert_file(&conn, &file)?;
@@ -363,8 +363,8 @@ fn 같은_폴더의_중복_파일은_거부한다() -> Result<(), Box<dyn Error>
 #[test]
 fn 루트와_폴더와_이름이_모두_일치하는_파일만_찾는다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root = insert_root(&conn, "/first")?;
-    let other_root = insert_root(&conn, "/second")?;
+    let root = insert_root(&conn, "/first", [0u8; 16])?;
+    let other_root = insert_root(&conn, "/second", [1u8; 16])?;
     let folder = insert_folder(&conn, root, "docs")?;
     let other_folder = insert_folder(&conn, root, "other")?;
     let other_root_folder = insert_folder(&conn, other_root, "docs")?;
@@ -415,8 +415,8 @@ fn 루트와_폴더와_이름이_모두_일치하는_파일만_찾는다() -> Re
 #[test]
 fn 요청한_폴더의_파일만_반환한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root = insert_root(&conn, "/first")?;
-    let other_root = insert_root(&conn, "/second")?;
+    let root = insert_root(&conn, "/first", [0u8; 16])?;
+    let other_root = insert_root(&conn, "/second", [1u8; 16])?;
     let first = insert_folder(&conn, root, "first")?;
     let second = insert_folder(&conn, root, "second")?;
     let excluded = insert_folder(&conn, other_root, "first")?;
@@ -461,7 +461,7 @@ fn 요청한_폴더의_파일만_반환한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 폴더_id가_비었거나_없으면_파일을_반환하지_않는다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    let root = insert_root(&conn, "/first")?;
+    let root = insert_root(&conn, "/first", [0u8; 16])?;
     let folder = insert_folder(&conn, root, "first")?;
     insert_file(
         &conn,

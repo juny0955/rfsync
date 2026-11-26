@@ -18,8 +18,7 @@ fn register_root_with_files(
 }
 
 #[tokio::test]
-async fn 데몬에_연결한_피어에게_hello_다음_index를_보낸다() -> Result<(), Box<dyn Error>>
-{
+async fn 데몬에_연결한_피어에게_hello_다음_index를_보낸다() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     fixture.pair_peer()?;
     let (_root, expected) = register_root_with_files(&fixture)?;
@@ -101,8 +100,7 @@ async fn 핸드셰이크_후에도_연결을_열어_둔다() -> Result<(), Box<d
 }
 
 #[tokio::test]
-async fn 피어가_예상치_못한_메시지를_보내도_연결을_열어_둔다()
--> Result<(), Box<dyn Error>> {
+async fn 피어가_예상치_못한_메시지를_보내도_연결을_열어_둔다() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     fixture.pair_peer()?;
 

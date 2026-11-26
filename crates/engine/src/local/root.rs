@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rfsync_protocol::DeviceId;
+use uuid::Uuid;
 
 use super::snapshot::create_initial_snapshot;
 use crate::error::EngineError;
@@ -14,7 +15,8 @@ pub fn register_root(root: &Path, db_path: &Path, me: DeviceId) -> Result<i64, E
         .to_str()
         .ok_or_else(|| EngineError::InvalidRootPath(absolute_root.clone()))?;
 
-    let root_id = rfsync_storage::insert_root(&conn, local_path)?;
+    let share_id = Uuid::new_v4();
+    let root_id = rfsync_storage::insert_root(&conn, local_path, *share_id.as_bytes())?;
 
     create_initial_snapshot(&mut conn, root_id, me)?;
     Ok(root_id)

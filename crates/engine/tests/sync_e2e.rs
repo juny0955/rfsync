@@ -267,8 +267,7 @@ async fn 연결_후_만든_파일은_상대_노드에_전달된다() -> Result<(
 /// 같은 경로를 따로 등록해 내용이 다르면 동시에 고친 것이다. 수정시각이 최신인 쪽이 이기고,
 /// 진 쪽의 내용은 `.sync-conflict-*` 파일로 남아 양쪽에 모두 있어야 한다.
 #[tokio::test]
-async fn 양쪽의_내용이_다른_파일은_두_내용을_모두_보존한다()
--> Result<(), Box<dyn Error>> {
+async fn 양쪽의_내용이_다른_파일은_두_내용을_모두_보존한다() -> Result<(), Box<dyn Error>> {
     let a = Node::new(&[("x.txt", b"A-version"), ("only-a.txt", b"hello")])?;
     // b의 x.txt가 더 늦게 만들어져 수정시각이 최신이다.
     sleep(Duration::from_millis(50)).await;
@@ -314,8 +313,8 @@ async fn 양쪽의_내용이_다른_파일은_두_내용을_모두_보존한다(
 }
 
 #[tokio::test]
-async fn 두_노드가_이미_같은_파일을_가졌으면_아무것도_전송하지_않는다()
--> Result<(), Box<dyn Error>> {
+async fn 두_노드가_이미_같은_파일을_가졌으면_아무것도_전송하지_않는다() -> Result<(), Box<dyn Error>>
+{
     let files: [(&str, &[u8]); 2] = [("a.txt", b"hello"), ("sub/b.txt", b"world")];
     let a = Node::new(&files)?;
     let b = Node::new(&files)?;
@@ -334,8 +333,7 @@ async fn 두_노드가_이미_같은_파일을_가졌으면_아무것도_전송�
 
 /// 연결된 동안 한쪽이 파일을 지우면 상대에서도 지워진다.
 #[tokio::test]
-async fn 연결_중_삭제한_파일은_상대_노드에서도_삭제된다() -> Result<(), Box<dyn Error>>
-{
+async fn 연결_중_삭제한_파일은_상대_노드에서도_삭제된다() -> Result<(), Box<dyn Error>> {
     let shared: [(&str, &[u8]); 2] = [("keep.txt", b"keep"), ("doomed.txt", b"doomed")];
     let a = Node::new(&shared)?;
     let b = Node::new(&shared)?;

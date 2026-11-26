@@ -127,7 +127,8 @@ mod tests {
     const DB_PATH: &str = "pairing.db";
 
     #[tokio::test]
-    async fn 서로_다른_포트에서_페어링하고_상대_기기를_각각_저장한다() -> Result<(), Box<dyn Error>> {
+    async fn 서로_다른_포트에서_페어링하고_상대_기기를_각각_저장한다() -> Result<(), Box<dyn Error>>
+    {
         let listener_dir = tempfile::tempdir()?;
         let dialer_dir = tempfile::tempdir()?;
 

@@ -98,8 +98,7 @@ async fn 피어가_예상치_못한_메시지로_답하면_실패한다() -> Res
 }
 
 #[tokio::test]
-async fn 요청마다_별도_스트림을_써서_다운로드가_겹칠_수_있다() -> Result<(), Box<dyn Error>>
-{
+async fn 요청마다_별도_스트림을_써서_다운로드가_겹칠_수_있다() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     fixture.pair_peer()?;
     let (events, mut received) = mpsc::channel(8);
