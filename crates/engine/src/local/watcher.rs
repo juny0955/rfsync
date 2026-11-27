@@ -1,13 +1,13 @@
 use std::{path::Path, sync::mpsc};
 
 use rfsync_fs::FsEvent;
-use rfsync_protocol::DeviceId;
+use rfsync_protocol::{DeviceId, ShareId};
 use rfsync_storage::{DbConnection, Root};
-use tokio::sync::mpsc::{Sender, error::TrySendError};
+use tokio::sync::mpsc::UnboundedSender;
 use tracing::error;
 
 use super::snapshot::{sync_path, sync_root};
-use crate::error::EngineError;
+use crate::{error::EngineError, local::LocalRoot};
 
 pub fn watch_root(root_id: i64, db_path: &Path, me: DeviceId) -> Result<(), EngineError> {
     let conn = rfsync_storage::open(db_path)?;
@@ -17,23 +17,23 @@ pub fn watch_root(root_id: i64, db_path: &Path, me: DeviceId) -> Result<(), Engi
     watch(conn, root, me, || true)
 }
 
-/// 데몬 전용. 등록된 첫 루트를 별도 스레드에서 감시해 DB를 갱신하고, 갱신할 때마다 `changed`에 신호를 보낸다.
+/// 루트를 별도 스레드에서 감시해 DB를 갱신하고, 갱신할 때마다 `changed`에 신호를 보낸다.
 /// 루트가 없으면 아무것도 하지 않는다. 신호를 받을 쪽이 사라지면 감시를 멈춘다.
-///
-/// 임시: 루트가 하나뿐이라고 가정해 첫 루트만 감시한다. `load_index`와 같은 가정이다.
 pub(crate) fn spawn_watcher(
     db_path: &Path,
-    changed: Sender<()>,
+    root: &LocalRoot,
+    changed: UnboundedSender<ShareId>,
     me: DeviceId,
 ) -> Result<(), EngineError> {
+    let share_id = root.share_id;
+
     let conn = rfsync_storage::open(db_path)?;
-    let Some(root) = rfsync_storage::list_roots(&conn)?.into_iter().next() else {
-        return Ok(());
-    };
+    let root =
+        rfsync_storage::get_root(&conn, root.id)?.ok_or(EngineError::RootNotFound(root.id))?;
 
     std::thread::spawn(move || {
         // 신호가 이미 쌓여 있으면(Full) 받는 쪽이 곧 최신 상태를 읽으므로 또 쌓지 않는다.
-        let notify = || !matches!(changed.try_send(()), Err(TrySendError::Closed(_)));
+        let notify = || changed.send(share_id).is_ok();
         if let Err(e) = watch(conn, root, me, notify) {
             error!("폴더 감시가 멈췄습니다: {e}");
         }

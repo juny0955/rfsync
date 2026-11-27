@@ -9,7 +9,7 @@ use tokio::{
 };
 
 use super::path::resolve_in_root;
-use crate::error::EngineError;
+use crate::{error::EngineError, local::LocalRoot};
 
 /// 받으려는 경로에 이미 파일이 있을 때의 처리.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,15 +40,15 @@ const BUFFER_SIZE: usize = 64 * 1024;
 /// 임시 파일은 이름을 바꾸는 일이 한 번에 끝나도록(같은 파일 시스템) 목적지와 같은 폴더에 만든다.
 /// 그래서 받는 동안 루트 안에 `.rfsync-tmp-*` 파일이 보인다.
 pub(crate) async fn save_received_file(
-    root: &Path,
+    root: &LocalRoot,
     requested: &str,
     size: u64,
     expected_hash: [u8; 32],
     on_existing: OnExisting,
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<(), EngineError> {
-    let target = resolve_in_root(root, requested)?;
-    let real_root = root.canonicalize()?;
+    let target = resolve_in_root(&root.path, requested)?;
+    let real_root = root.path.canonicalize()?;
     let parent = prepare_parent(&real_root, &target, requested)?;
     let file_name = target
         .file_name()

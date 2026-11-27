@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr},
     path::Path,
     pin::pin,
@@ -10,7 +10,7 @@ use rfsync_network::{
     ClientConfig, Endpoint, NetworkError, QuicConnection, QuicRecvStream, QuicSendStream,
     accept_stream,
 };
-use rfsync_protocol::{Entry, Message, PROTOCOL_VERSION, read_frame, write_frame};
+use rfsync_protocol::{Entry, Message, PROTOCOL_VERSION, ShareId, read_frame, write_frame};
 use tokio::{
     io::AsyncReadExt,
     sync::{
@@ -47,7 +47,7 @@ pub async fn run(
     identity: &Identity,
     port: u16,
     db_path: &Path,
-    index: watch::Receiver<Arc<Vec<Entry>>>,
+    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
     events: Sender<PeerEvent>,
     mut devices_changed: Receiver<()>,
     shutdown: impl Future<Output = ()>,
@@ -125,7 +125,7 @@ fn start_dials(
     devices: &[rfsync_storage::Device],
     dialed: &mut HashSet<Vec<u8>>,
     dials: &mut JoinSet<()>,
-    index: &watch::Receiver<Arc<Vec<Entry>>>,
+    index: &watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
     events: &Sender<PeerEvent>,
 ) -> Result<(), EngineError> {
     for device in devices {
@@ -159,7 +159,7 @@ async fn dial_loop(
     endpoint: Endpoint,
     addr: SocketAddr,
     config: ClientConfig,
-    index: watch::Receiver<Arc<Vec<Entry>>>,
+    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
     events: Sender<PeerEvent>,
 ) {
     let mut backoff = Backoff::new();
@@ -178,7 +178,7 @@ async fn dial_loop(
 
 async fn accept_loop(
     endpoint: Endpoint,
-    index: watch::Receiver<Arc<Vec<Entry>>>,
+    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
     events: Sender<PeerEvent>,
 ) {
     loop {
@@ -200,18 +200,19 @@ async fn accept_loop(
 async fn hold_connection(
     conn: QuicConnection,
     role: SessionRole,
-    index: watch::Receiver<Arc<Vec<Entry>>>,
+    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
     events: Sender<PeerEvent>,
 ) {
     // 연결을 맺는 시점의 목록을 보낸다. 이후 변경은 `IndexUpdate`로 따로 알린다.
-    let index = index.borrow().clone();
-    debug!("연결 시작: {role:?}, 보낼 파일 목록 {}개", index.len());
+    let shares = index.borrow().clone();
+    debug!("연결 시작: {role:?}, 보낼 파일 목록 {}개", shares.len());
 
     // 핸드셰이크 뒤에도 제어 스트림을 닫지 않고 연결이 끝날 때까지 쓴다. 작업은 JoinSet이 버려질 때 함께 끝난다.
     let mut tasks = JoinSet::new();
     // 이 송신구를 연결이 끝날 때까지 쥐고 있어, 손잡이를 모두 버려도 쓰기 작업이 끝나 스트림이 닫히지 않는다.
     let (updates, updates_rx) = mpsc::channel(32);
-    match handshake(&conn, role, &index).await {
+
+    match handshake(&conn, role, Arc::unwrap_or_clone(shares)).await {
         Ok((stream, peer)) => {
             if peer.version != PROTOCOL_VERSION {
                 warn!(
@@ -219,18 +220,22 @@ async fn hold_connection(
                     peer.version
                 );
             }
-            info!("상대 파일 목록 {}개를 받았습니다", peer.index.len());
+            info!("상대 share 목록 {}개를 받았습니다", peer.shares.len());
 
             let handle = PeerHandle::new(conn.clone(), updates.clone());
-            if events
-                .send(PeerEvent::IndexReceived {
-                    index: peer.index.clone(),
-                    peer: handle.clone(),
-                })
-                .await
-                .is_err()
-            {
-                warn!("coordinator가 닫혀 있어 상대 목록을 전달하지 못하였습니다");
+            for (peer_share_id, peer_index) in peer.shares {
+                if events
+                    .send(PeerEvent::IndexReceived {
+                        share: peer_share_id,
+                        index: peer_index,
+                        peer: handle.clone(),
+                    })
+                    .await
+                    .is_err()
+                {
+                    warn!("coordinator가 닫혀 있어 상대 목록을 전달하지 못하였습니다");
+                    break;
+                }
             }
 
             // 핸드셰이크가 끝난 연결에서만 상대의 파일 요청을 받는다.
@@ -252,9 +257,10 @@ async fn hold_connection(
 async fn read_updates(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender<PeerEvent>) {
     loop {
         match read_frame(&mut recv).await {
-            Ok(Message::IndexUpdate { entries }) => {
+            Ok(Message::IndexUpdate { share, entries }) => {
                 if events
                     .send(PeerEvent::IndexUpdated {
+                        share,
                         entries,
                         peer: peer.clone(),
                     })
@@ -279,9 +285,9 @@ async fn read_updates(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender
 }
 
 /// 손잡이로 들어온 변경 항목을 제어 스트림으로 상대에게 보낸다.
-async fn write_updates(mut send: QuicSendStream, mut updates: Receiver<Vec<Entry>>) {
-    while let Some(entries) = updates.recv().await {
-        if let Err(e) = write_frame(&mut send, &Message::IndexUpdate { entries }).await {
+async fn write_updates(mut send: QuicSendStream, mut updates: Receiver<(ShareId, Vec<Entry>)>) {
+    while let Some((share, entries)) = updates.recv().await {
+        if let Err(e) = write_frame(&mut send, &Message::IndexUpdate { share, entries }).await {
             warn!("변경 목록을 보내지 못했습니다: {e}");
             return;
         }
@@ -307,13 +313,13 @@ async fn serve_file_stream(
     mut recv: QuicRecvStream,
     events: Sender<PeerEvent>,
 ) -> Result<(), EngineError> {
-    let Message::FileRequest { path } = read_frame(&mut recv).await? else {
+    let Message::FileRequest { share, path } = read_frame(&mut recv).await? else {
         return Err(EngineError::UnexpectedMessage("FileRequest"));
     };
 
     let (reply, answer) = oneshot::channel();
     let offer = if events
-        .send(PeerEvent::FileRequested { path, reply })
+        .send(PeerEvent::FileRequested { share, path, reply })
         .await
         .is_ok()
     {

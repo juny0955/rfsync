@@ -1,5 +1,5 @@
 use rfsync_network::{QuicConnection, QuicRecvStream, open_stream, peer_certificate};
-use rfsync_protocol::{DeviceId, Entry, Message, read_frame, write_frame};
+use rfsync_protocol::{DeviceId, Entry, Message, ShareId, read_frame, write_frame};
 use tokio::sync::mpsc::Sender;
 
 use crate::error::EngineError;
@@ -22,11 +22,11 @@ pub struct FileDownload {
 pub struct PeerHandle {
     conn: QuicConnection,
     /// 세션의 제어 스트림 쓰기 작업으로 가는 통로. 보낼 항목을 여기에 넣으면 세션이 `IndexUpdate`로 보낸다.
-    updates: Sender<Vec<Entry>>,
+    updates: Sender<(ShareId, Vec<Entry>)>,
 }
 
 impl PeerHandle {
-    pub(super) fn new(conn: QuicConnection, updates: Sender<Vec<Entry>>) -> Self {
+    pub(super) fn new(conn: QuicConnection, updates: Sender<(ShareId, Vec<Entry>)>) -> Self {
         Self { conn, updates }
     }
 
@@ -37,9 +37,13 @@ impl PeerHandle {
     }
 
     /// 연결된 뒤에 바뀐 항목을 상대에게 알린다. 연결이 이미 끝났다면 에러다.
-    pub async fn send_update(&self, entries: Vec<Entry>) -> Result<(), EngineError> {
+    pub async fn send_update(
+        &self,
+        share: ShareId,
+        entries: Vec<Entry>,
+    ) -> Result<(), EngineError> {
         self.updates
-            .send(entries)
+            .send((share, entries))
             .await
             .map_err(|_| EngineError::PeerDisconnected)
     }
@@ -48,11 +52,16 @@ impl PeerHandle {
     ///
     /// 요청마다 새 스트림을 열어, 다른 파일의 전송과 서로 기다리지 않는다.
     /// 상대에게 그 파일이 없으면 `Ok(None)`이다. 응답 헤더 뒤의 내용은 읽지 않고 `FileDownload`로 넘긴다.
-    pub async fn request_file(&self, path: &str) -> Result<Option<FileDownload>, EngineError> {
+    pub async fn request_file(
+        &self,
+        path: &str,
+        share: ShareId,
+    ) -> Result<Option<FileDownload>, EngineError> {
         let (mut send, mut recv) = open_stream(&self.conn).await?;
         write_frame(
             &mut send,
             &Message::FileRequest {
+                share,
                 path: path.to_owned(),
             },
         )

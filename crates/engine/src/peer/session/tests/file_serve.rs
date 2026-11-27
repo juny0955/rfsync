@@ -6,7 +6,7 @@ fn spawn_file_server(dir: PathBuf) -> mpsc::Sender<PeerEvent> {
     let (events, mut requests) = mpsc::channel(8);
     tokio::spawn(async move {
         while let Some(event) = requests.recv().await {
-            let PeerEvent::FileRequested { path, reply } = event else {
+            let PeerEvent::FileRequested { path, reply, .. } = event else {
                 continue;
             };
             let offer = match std::fs::read(dir.join(&path)) {
@@ -37,6 +37,7 @@ async fn request_file(
     write_frame(
         &mut file_send,
         &Message::FileRequest {
+            share: share(),
             path: path.to_owned(),
         },
     )

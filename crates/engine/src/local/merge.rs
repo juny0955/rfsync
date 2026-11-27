@@ -11,13 +11,12 @@ use crate::error::EngineError;
 ///
 /// 같은 내용을 각자 따로 등록하면 버전이 `{a:1}`과 `{b:1}`처럼 서로 앞서지 않는다. 합치지 않으면 이후 한쪽의
 /// 삭제나 수정이 충돌로 보인다. 목록을 받은 뒤 그새 내용이 바뀐 파일은 건드리지 않는다(다음 비교에서 다시 본다).
-///
-/// 임시: 루트가 하나뿐이라고 가정해 첫 루트만 다룬다. `first_root_path`와 같은 가정이다.
-pub(crate) fn merge_versions(db_path: &Path, entries: &[Entry]) -> Result<usize, EngineError> {
+pub(crate) fn merge_versions(
+    db_path: &Path,
+    root_id: i64,
+    entries: &[Entry],
+) -> Result<usize, EngineError> {
     let mut conn = rfsync_storage::open(db_path)?;
-    let Some(root) = rfsync_storage::list_roots(&conn)?.into_iter().next() else {
-        return Ok(0);
-    };
 
     // 읽고 나서 쓰므로 처음부터 쓰기 잠금을 잡는다(감시자와 부딪혀 `database is locked`가 나지 않게).
     let tx = conn
@@ -27,7 +26,7 @@ pub(crate) fn merge_versions(db_path: &Path, entries: &[Entry]) -> Result<usize,
     for entry in entries {
         let (folder, name) = entry.path.rsplit_once('/').unwrap_or(("", &entry.path));
         let Some(mut file) =
-            rfsync_storage::get_file_by_folder_and_name(&tx, root.id, folder, name)?
+            rfsync_storage::get_file_by_folder_and_name(&tx, root_id, folder, name)?
         else {
             continue;
         };
@@ -102,6 +101,7 @@ mod tests {
 
         let merged = merge_versions(
             &db,
+            root_id,
             &[
                 entry("a.txt", "hello", false, version(&["peer"])),
                 entry("sub/b.txt", "world", false, version(&["peer", "peer"])),
@@ -121,8 +121,12 @@ mod tests {
     fn 이미_상대의_이력을_포함하면_바꾸지_않는다() {
         let (_dir, db, root_id) = registered();
 
-        let merged =
-            merge_versions(&db, &[entry("a.txt", "hello", false, version(&["me"]))]).unwrap();
+        let merged = merge_versions(
+            &db,
+            root_id,
+            &[entry("a.txt", "hello", false, version(&["me"]))],
+        )
+        .unwrap();
 
         assert_eq!(merged, 0);
         assert_eq!(stored(&db, root_id, "", "a.txt"), version(&["me"]));
@@ -134,6 +138,7 @@ mod tests {
 
         let merged = merge_versions(
             &db,
+            root_id,
             &[
                 entry("a.txt", "different", false, version(&["peer"])),
                 entry("sub/b.txt", "world", true, version(&["peer"])),
@@ -148,11 +153,11 @@ mod tests {
     }
 
     #[test]
-    fn 루트가_없으면_아무것도_하지_않는다() {
+    fn 없는_루트면_아무것도_하지_않는다() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("test.db");
 
-        let merged = merge_versions(&db, &[entry("a.txt", "x", false, version(&["peer"]))]);
+        let merged = merge_versions(&db, 1, &[entry("a.txt", "x", false, version(&["peer"]))]);
 
         assert_eq!(merged.unwrap(), 0);
     }

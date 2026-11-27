@@ -4,6 +4,7 @@ use rfsync_protocol::{DeviceId, Entry};
 use tracing::{debug, info, warn};
 
 use crate::{
+    local::LocalRoot,
     peer::PeerHandle,
     sync::{
         compare::compare_index,
@@ -82,26 +83,28 @@ impl SyncPlan {
 impl Transfers {
     /// 지우기, 충돌 해결, 받아 오기를 각각 작업으로 띄운다.
     /// 연결마다 따로 받으므로 한 연결에서 받는 중에도 다른 이벤트 처리가 막히지 않는다.
-    pub(super) fn spawn(self, peer: PeerHandle, root: &Path, db_path: &Path, me: DeviceId) {
+    pub(super) fn spawn(self, peer: PeerHandle, root: &LocalRoot, db_path: &Path, me: DeviceId) {
         if !self.deleted.is_empty() {
             tokio::spawn(delete_files(
-                root.to_path_buf(),
+                root.clone(),
                 db_path.to_path_buf(),
                 self.deleted,
             ));
         }
+
         if !self.lost.is_empty() {
             tokio::spawn(resolve_conflicts(
                 peer.clone(),
-                root.to_path_buf(),
+                root.clone(),
                 db_path.to_path_buf(),
                 me,
                 self.lost,
             ));
         }
+
         tokio::spawn(fetch_entries(
             peer,
-            root.to_path_buf(),
+            root.clone(),
             db_path.to_path_buf(),
             self.missing,
             self.updated,

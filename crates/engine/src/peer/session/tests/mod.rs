@@ -94,7 +94,7 @@ impl Fixture {
         devices_rx: mpsc::Receiver<()>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), EngineError> {
-        let index = load_index(&self.db_path)?;
+        let index = daemon_shares(&self.db_path)?;
         let (_index, index_rx) = watch::channel(Arc::new(index));
         run(
             &self.daemon,
@@ -208,8 +208,24 @@ fn entry(path: &str) -> Entry {
     }
 }
 
+/// 테스트에서 상대 피어가 쓰는 share. 데몬이 이 share를 아는지는 세션이 따지지 않는다.
+fn share() -> ShareId {
+    ShareId::from([7; 16])
+}
+
+/// 상대 피어가 `share()` 하나만 가진 것처럼 보내는 파일 목록. 비어 있어도 share는 하나 있다.
 fn index_message(entries: Vec<Entry>) -> Message {
-    Message::Index { entries }
+    Message::Index {
+        shares: HashMap::from([(share(), entries)]),
+    }
+}
+
+/// 데몬이 핸드셰이크에서 보내는 내 목록: DB에 등록된 루트마다 share와 그 목록.
+fn daemon_shares(db_path: &Path) -> Result<HashMap<ShareId, Vec<Entry>>, EngineError> {
+    crate::local::all_roots(db_path)?
+        .into_iter()
+        .map(|root| Ok((root.share_id, load_index(db_path, root.id)?)))
+        .collect()
 }
 
 /// 상대 쪽에서 데몬이 보낸 첫 두 프레임(`Hello`, 파일 목록)을 그대로 읽는다.
@@ -319,6 +335,7 @@ where
     assert_eq!(
         request,
         Message::FileRequest {
+            share: share(),
             path: expected_path.to_owned()
         }
     );

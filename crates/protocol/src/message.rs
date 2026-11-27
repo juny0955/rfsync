@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::{ProtocolError, VersionVector};
+use crate::{ProtocolError, ShareId, VersionVector};
 
 pub const PROTOCOL_VERSION: u16 = 1;
 
@@ -25,11 +27,12 @@ pub enum Message {
         version: u16,
     },
     Index {
-        entries: Vec<Entry>,
+        shares: HashMap<ShareId, Vec<Entry>>,
     },
     /// 파일 스트림에서 요청하는 쪽이 처음 보낸다. 파일 하나를 달라는 요청이다.
     /// `path`는 `Entry.path`와 같은 규칙(루트 기준 상대 경로, `/` 구분자)이며, 받는 쪽이 다시 검증한다.
     FileRequest {
+        share: ShareId,
         path: String,
     },
     /// 요청한 파일이 있다. 이 프레임 바로 뒤에 `size` 바이트의 파일 내용이 프레임 없이 이어진다.
@@ -42,6 +45,7 @@ pub enum Message {
     /// 연결된 뒤에 바뀐 항목만 보낸다. `Index`와 달리 전체 목록이 아니다.
     /// 변형은 순서 번호로 직렬화되므로 새 변형은 항상 맨 뒤에 추가한다.
     IndexUpdate {
+        share: ShareId,
         entries: Vec<Entry>,
     },
 }
@@ -58,6 +62,10 @@ pub fn decode(bytes: &[u8]) -> Result<Message, ProtocolError> {
 mod tests {
     use super::*;
 
+    fn share() -> ShareId {
+        ShareId::from([1u8; 16])
+    }
+
     #[test]
     fn 메시지를_바이트로_바꿨다_되돌리면_같다() {
         let msg = Message::Hello { version: 1 };
@@ -68,26 +76,29 @@ mod tests {
     #[test]
     fn index_메시지를_바이트로_바꿨다_되돌리면_같다() {
         let msg = Message::Index {
-            entries: vec![
-                Entry {
-                    path: "docs/a.txt".to_string(),
-                    size: 10,
-                    hash: [7u8; 32], // 7이 32개인 가짜 해시
-                    modified_secs: 1_700_000_000,
-                    modified_nanos: 500,
-                    deleted: false,
-                    version: VersionVector::default(),
-                },
-                Entry {
-                    path: "docs/b.txt".to_string(),
-                    size: 10,
-                    hash: [7u8; 32], // 7이 32개인 가짜 해시
-                    modified_secs: 1_700_000_000,
-                    modified_nanos: 500,
-                    deleted: false,
-                    version: VersionVector::default(),
-                },
-            ],
+            shares: HashMap::from([(
+                share(),
+                vec![
+                    Entry {
+                        path: "docs/a.txt".to_string(),
+                        size: 10,
+                        hash: [7u8; 32], // 7이 32개인 가짜 해시
+                        modified_secs: 1_700_000_000,
+                        modified_nanos: 500,
+                        deleted: false,
+                        version: VersionVector::default(),
+                    },
+                    Entry {
+                        path: "docs/b.txt".to_string(),
+                        size: 10,
+                        hash: [7u8; 32], // 7이 32개인 가짜 해시
+                        modified_secs: 1_700_000_000,
+                        modified_nanos: 500,
+                        deleted: false,
+                        version: VersionVector::default(),
+                    },
+                ],
+            )]),
         };
         let bytes = encode(&msg).unwrap();
         assert_eq!(decode(&bytes).unwrap(), msg);
@@ -96,6 +107,7 @@ mod tests {
     #[test]
     fn 삭제된_항목도_바이트로_바꿨다_되돌리면_같다() {
         let msg = Message::IndexUpdate {
+            share: share(),
             entries: vec![Entry {
                 path: "gone.txt".to_string(),
                 size: 5,
@@ -117,6 +129,7 @@ mod tests {
         version.bump(crate::DeviceId::from_cert(b"device-a"));
         version.bump(crate::DeviceId::from_cert(b"device-b"));
         let msg = Message::IndexUpdate {
+            share: share(),
             entries: vec![Entry {
                 path: "a.txt".to_string(),
                 size: 1,
@@ -136,6 +149,7 @@ mod tests {
     #[test]
     fn 파일_요청을_바이트로_바꿨다_되돌리면_같다() {
         let msg = Message::FileRequest {
+            share: share(),
             path: "sub/한글.txt".to_string(),
         };
         let bytes = encode(&msg).unwrap();
@@ -156,6 +170,7 @@ mod tests {
     #[test]
     fn index_update를_바이트로_바꿨다_되돌리면_같다() {
         let msg = Message::IndexUpdate {
+            share: share(),
             entries: vec![Entry {
                 path: "sub/새 파일.txt".to_string(),
                 size: 5,
@@ -174,12 +189,20 @@ mod tests {
     fn 기존_메시지의_바이트_표현은_변형을_추가해도_그대로다() {
         // 변형은 순서 번호로 직렬화되므로 새 변형은 뒤에만 추가해야 한다. 앞 번호가 밀리지 않는지 확인한다.
         assert_eq!(encode(&Message::Hello { version: 1 }).unwrap(), [0, 1]);
-        assert_eq!(encode(&Message::Index { entries: vec![] }).unwrap(), [1, 0]);
+        assert_eq!(
+            encode(&Message::Index {
+                shares: HashMap::new()
+            })
+            .unwrap(),
+            [1, 0]
+        );
     }
 
     #[test]
     fn 빈_index도_바이트로_바꿨다_되돌리면_같다() {
-        let msg = Message::Index { entries: vec![] };
+        let msg = Message::Index {
+            shares: HashMap::new(),
+        };
         let bytes = encode(&msg).unwrap();
         assert_eq!(decode(&bytes).unwrap(), msg);
     }

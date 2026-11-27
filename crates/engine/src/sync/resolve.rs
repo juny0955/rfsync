@@ -4,7 +4,7 @@ use rfsync_protocol::{DeviceId, Entry};
 use tracing::{debug, info, warn};
 
 use crate::{
-    local::{OnExisting, PreserveOutcome, preserve_file},
+    local::{LocalRoot, OnExisting, PreserveOutcome, preserve_file},
     peer::PeerHandle,
     sync::{
         blocking,
@@ -59,13 +59,13 @@ pub(super) fn lost_conflicts(
 /// 두 쪽의 버전을 합친 것이라 양쪽을 모두 앞서, 이후 상대가 같은 내용으로 보고 버전만 합친다.
 pub(super) async fn resolve_conflicts(
     peer: PeerHandle,
-    root: PathBuf,
+    root: LocalRoot,
     db_path: PathBuf,
     me: DeviceId,
     lost: Vec<LostConflict>,
 ) {
     for LostConflict { mine, theirs } in lost {
-        let Some((preserved, outcome)) = preserve_loser(&root, &mine, me).await else {
+        let Some((preserved, outcome)) = preserve_loser(&root.path, &mine, me).await else {
             continue;
         };
         match outcome {

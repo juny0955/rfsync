@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rfsync_protocol::DeviceId;
+use rfsync_protocol::{DeviceId, ShareId};
 use uuid::Uuid;
 
 use super::snapshot::create_initial_snapshot;
@@ -22,11 +22,24 @@ pub fn register_root(root: &Path, db_path: &Path, me: DeviceId) -> Result<i64, E
     Ok(root_id)
 }
 
-/// DB에 등록된 첫 번째 루트의 폴더 경로. 루트가 없으면 `None`이다.
-///
-/// 임시: 루트가 하나뿐이라고 가정해 첫 루트만 쓴다. `load_index`와 같은 가정이다.
-pub(crate) fn first_root_path(db_path: &Path) -> Result<Option<PathBuf>, EngineError> {
+#[derive(Clone)]
+pub(crate) struct LocalRoot {
+    pub id: i64,
+    pub path: PathBuf,
+    pub share_id: ShareId,
+}
+
+/// DB에 등록된 루트들
+pub(crate) fn all_roots(db_path: &Path) -> Result<Vec<LocalRoot>, EngineError> {
     let conn = rfsync_storage::open(db_path)?;
     let roots = rfsync_storage::list_roots(&conn)?;
-    Ok(roots.first().map(|root| PathBuf::from(&root.local_path)))
+
+    Ok(roots
+        .into_iter()
+        .map(|root| LocalRoot {
+            id: root.id,
+            path: PathBuf::from(&root.local_path),
+            share_id: ShareId::from(root.share_id),
+        })
+        .collect())
 }

@@ -13,7 +13,9 @@ fn register_root_with_files(
         &fixture.db_path,
         crate::DeviceId::from_cert(b"test"),
     )?;
-    let expected = index_message(load_index(&fixture.db_path)?);
+    let expected = Message::Index {
+        shares: daemon_shares(&fixture.db_path)?,
+    };
     Ok((root_dir, expected))
 }
 
@@ -73,7 +75,12 @@ async fn 등록된_루트가_없으면_빈_index를_보낸다() -> Result<(), Bo
 
             let (_, second) = read_handshake(&mut recv).await?;
 
-            assert_eq!(second, index_message(Vec::new()));
+            assert_eq!(
+                second,
+                Message::Index {
+                    shares: HashMap::new()
+                }
+            );
             Ok(())
         })
         .await
