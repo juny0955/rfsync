@@ -17,6 +17,8 @@ pub enum Request {
     PairListen,
     /// 상대의 주소와 코드로 페어링한다. 응답은 `Ok`다.
     PairConnect { addr: SocketAddr, code: String },
+    /// 내 장치에 등록된 roots 목록
+    Roots,
 }
 
 /// 데몬이 CLI에 보내는 응답. 요청 하나에 하나 이상을 보낼 수 있다.

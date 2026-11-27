@@ -1,8 +1,11 @@
-use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
+use std::{error::Error, net::SocketAddr, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use rfsync_engine::{db_path, socket_path};
-use rfsync_ipc::{Request, Response};
+use rfsync_ipc::{
+    Request,
+    Response::{self},
+};
 
 #[derive(Parser)]
 #[command(name = "rfsync", version, about = "파일 동기화 도구")]
@@ -27,26 +30,40 @@ enum Command {
         /// 페어링 코드
         code: String,
     },
+    /// 내 장치에 등록된 루트 목록 출력
+    Roots,
+}
+
+impl Command {
+    pub fn request(&self) -> Result<Request, Box<dyn Error>> {
+        let request = match self {
+            Command::Add { path } => {
+                // 데몬과 현재 폴더가 다를 수 있으므로 절대 경로로 바꿔 보낸다.
+                Request::AddRoot {
+                    path: path.canonicalize()?,
+                }
+            }
+            Command::PairListen => Request::PairListen,
+            Command::PairConnect { addr, code } => Request::PairConnect { addr, code },
+            Command::Roots => Request::Roots,
+        };
+
+        Ok(request)
+    }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let socket = socket_path(db_path());
 
-    let request = match cli.command {
-        Command::Add { path } => {
-            // 데몬과 현재 폴더가 다를 수 있으므로 절대 경로로 바꿔 보낸다.
-            match path.canonicalize() {
-                Ok(path) => Request::AddRoot { path },
-                Err(error) => {
-                    eprintln!("오류: {}: {error}", path.display());
-                    return ExitCode::FAILURE;
-                }
-            }
+    let request = match cli.command.request() {
+        Ok(req) => req,
+        Err(e) => {
+            eprintln!("오류: {e}");
+            return ExitCode::FAILURE;
         }
-        Command::PairListen => Request::PairListen,
-        Command::PairConnect { addr, code } => Request::PairConnect { addr, code },
     };
+
     let success = match &request {
         Request::AddRoot { .. } => "root 등록 및 초기 스냅샷 생성 완료",
         _ => "페어링 성공",

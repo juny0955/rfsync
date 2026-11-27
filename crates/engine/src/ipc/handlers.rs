@@ -20,6 +20,7 @@ pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Resu
                 Err(e) => Response::Error(e.to_string()),
             }
         }
+        Request::Roots => todo!(),
     };
     write_frame_async(&mut stream, &response).await
 }
