@@ -15,7 +15,7 @@ pub use async_frame::{read_frame_async, write_frame_async};
 pub use client::{request, request_streaming};
 pub use error::IpcError;
 pub use frame::{read_frame, write_frame};
-pub use message::{Request, Response};
+pub use message::{Request, Response, RootInfo};
 
 #[cfg(test)]
 mod tests;

@@ -1,11 +1,14 @@
 use std::path::PathBuf;
 
-use rfsync_ipc::{IpcError, Request, Response, read_frame_async, write_frame_async};
+use rfsync_ipc::{IpcError, Request, Response, RootInfo, read_frame_async, write_frame_async};
 use tokio::{io::AsyncReadExt, net::UnixStream};
 use tracing::debug;
 
 use super::IpcContext;
-use crate::peer::{bind_pair_listener, pair_connect, pair_listen};
+use crate::{
+    local::all_roots,
+    peer::{bind_pair_listener, pair_connect, pair_listen},
+};
 
 /// 연결 하나에서 요청 하나를 읽고 응답한다.
 pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcError> {
@@ -20,7 +23,7 @@ pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Resu
                 Err(e) => Response::Error(e.to_string()),
             }
         }
-        Request::Roots => todo!(),
+        Request::Roots => return roots(stream, context).await,
     };
     write_frame_async(&mut stream, &response).await
 }
@@ -75,4 +78,33 @@ async fn pair_listen_request(mut stream: UnixStream, context: &IpcContext) -> Re
         }
     };
     write_frame_async(&mut writer, &response).await
+}
+
+/// 내 장치 루트 목록 결과를 보낸다
+async fn roots(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcError> {
+    let db_path = context.db_path.clone();
+
+    match tokio::task::spawn_blocking(move || all_roots(&db_path)).await {
+        Ok(Ok(roots)) => {
+            let results = roots
+                .into_iter()
+                .map(|root| RootInfo {
+                    path: root.path.to_string_lossy().to_string(),
+                    share: root.share_id.to_string(),
+                })
+                .collect();
+
+            write_frame_async(&mut stream, &Response::Roots(results)).await?;
+            write_frame_async(&mut stream, &Response::Ok).await?;
+            Ok(())
+        }
+        Ok(Err(e)) => write_frame_async(&mut stream, &Response::Error(e.to_string())).await,
+        Err(e) => {
+            write_frame_async(
+                &mut stream,
+                &Response::Error(format!("조회 작업이 중단되었습니다: {e}")),
+            )
+            .await
+        }
+    }
 }

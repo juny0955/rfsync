@@ -35,12 +35,14 @@ enum Command {
 }
 
 impl Command {
-    pub fn request(&self) -> Result<Request, Box<dyn Error>> {
+    pub fn request(self) -> Result<Request, Box<dyn Error>> {
         let request = match self {
             Command::Add { path } => {
                 // 데몬과 현재 폴더가 다를 수 있으므로 절대 경로로 바꿔 보낸다.
                 Request::AddRoot {
-                    path: path.canonicalize()?,
+                    path: path
+                        .canonicalize()
+                        .map_err(|e| format!("{}: {e}", path.display()))?,
                 }
             }
             Command::PairListen => Request::PairListen,
@@ -64,18 +66,36 @@ fn main() -> ExitCode {
         }
     };
 
+    // 요청을 마쳤을 때 알릴 말. 목록처럼 출력 자체가 결과인 요청은 따로 알리지 않는다.
+    // 새 요청이 생기면 여기서 빠뜨리지 않도록 `_`로 묶지 않는다.
     let success = match &request {
-        Request::AddRoot { .. } => "root 등록 및 초기 스냅샷 생성 완료",
-        _ => "페어링 성공",
+        Request::AddRoot { .. } => Some("root 등록 및 초기 스냅샷 생성 완료"),
+        Request::PairListen | Request::PairConnect { .. } => Some("페어링 성공"),
+        Request::Ping | Request::Roots => None,
     };
 
     let result = rfsync_ipc::request_streaming(&socket, &request, |response| {
         if let Response::PairingCode(code) = response {
             println!("code: {code}");
         }
+
+        if let Response::Roots(roots) = response {
+            if roots.is_empty() {
+                println!("등록된 루트가 없습니다");
+            } else {
+                for (idx, root) in roots.iter().enumerate() {
+                    println!("{}. {root}", idx + 1);
+                }
+            }
+        }
     });
+
     match result {
-        Ok(Response::Ok) => println!("{success}"),
+        Ok(Response::Ok) => {
+            if let Some(message) = success {
+                println!("{message}");
+            }
+        }
         Ok(Response::Error(message)) => {
             eprintln!("오류: {message}");
             return ExitCode::FAILURE;

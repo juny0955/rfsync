@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf};
+use std::{fmt::Display, net::SocketAddr, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,8 +28,22 @@ pub enum Request {
 pub enum Response {
     /// 요청을 마쳤다. 요청 하나의 마지막 응답이다.
     Ok,
-    /// 페어링 코드. 사용자에게 보여 줄 값이며, 같은 요청의 마지막 응답이 뒤따른다.
-    PairingCode(String),
     /// 요청이 실패했다. 사람이 읽을 메시지이며, 요청 하나의 마지막 응답이다.
     Error(String),
+    /// 페어링 코드. 사용자에게 보여 줄 값이며, 같은 요청의 마지막 응답이 뒤따른다.
+    PairingCode(String),
+    /// 루트 목록
+    Roots(Vec<RootInfo>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RootInfo {
+    pub path: String,
+    pub share: String,
+}
+
+impl Display for RootInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "path: {}, share: {}", self.path, self.share)
+    }
 }

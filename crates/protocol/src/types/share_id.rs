@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use serde::{Deserialize, Serialize};
 
 /// 같은 공유 폴더를 가진 모든 장치에서 같은 값
@@ -11,5 +13,12 @@ impl ShareId {
 
     pub fn as_bytes(&self) -> [u8; 16] {
         self.0
+    }
+}
+
+impl Display for ShareId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let uuid = uuid::Uuid::from_bytes(self.0);
+        write!(f, "{}", uuid)
     }
 }

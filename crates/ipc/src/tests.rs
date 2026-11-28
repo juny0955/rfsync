@@ -14,14 +14,20 @@ fn requests() -> Vec<Request> {
             addr: "192.168.0.7:10000".parse().unwrap(),
             code: "123456".into(),
         },
+        Request::Roots,
     ]
 }
 
 fn responses() -> Vec<Response> {
     vec![
         Response::Ok,
-        Response::PairingCode("123456".into()),
         Response::Error("이미 등록된 root입니다".into()),
+        Response::PairingCode("123456".into()),
+        Response::Roots(vec![RootInfo {
+            path: "/home/user/docs".into(),
+            share: "550e8400-e29b-41d4-a716-446655440000".into(),
+        }]),
+        Response::Roots(Vec::new()),
     ]
 }
 
@@ -79,11 +85,14 @@ fn 기존_변형의_바이트_표현은_변형을_추가해도_그대로다() {
     assert_eq!(encoded(&requests()[1]), 1);
     assert_eq!(encoded(&Request::PairListen), 2);
     assert_eq!(encoded(&requests()[3]), 3);
+    assert_eq!(encoded(&Request::Roots), 4);
 
+    // `Ok`와 `Error`는 모든 요청의 마지막 응답이라 0, 1번에 고정하고, 중간 응답은 그 뒤에 쌓는다.
     let encoded = |response: &Response| postcard::to_stdvec(response).unwrap()[0];
     assert_eq!(encoded(&Response::Ok), 0);
-    assert_eq!(encoded(&Response::PairingCode(String::new())), 1);
-    assert_eq!(encoded(&Response::Error(String::new())), 2);
+    assert_eq!(encoded(&Response::Error(String::new())), 1);
+    assert_eq!(encoded(&Response::PairingCode(String::new())), 2);
+    assert_eq!(encoded(&Response::Roots(Vec::new())), 3);
 }
 
 #[test]
