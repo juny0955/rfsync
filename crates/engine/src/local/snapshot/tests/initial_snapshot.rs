@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{error::EngineError, register_root};
+use rfsync_protocol::ShareId;
 
-use super::create_initial_snapshot_for_test;
+use crate::{error::EngineError, local::root::join_share_root, register_root};
 
 fn test_dir() -> Result<PathBuf, Box<dyn Error>> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
@@ -34,8 +34,7 @@ fn 파일과_빈_폴더를_저장하고_심볼릭_링크는_무시한다() -> Re
     let root_id = register_root(&root, &db_path, crate::DeviceId::from_cert(b"test"))?;
 
     let conn = rfsync_storage::open(&db_path)?;
-    let root_info = rfsync_storage::get_root(&conn, root_id)?.ok_or("missing root")?;
-    assert!(root_info.has_snapshot);
+    assert!(rfsync_storage::get_root(&conn, root_id)?.is_some());
     let mut folders = conn
         .prepare("SELECT relative_path FROM folders WHERE root_id = ?1 ORDER BY relative_path")?;
     let paths = folders
@@ -75,35 +74,76 @@ fn 파일과_빈_폴더를_저장하고_심볼릭_링크는_무시한다() -> Re
 }
 
 #[test]
-fn 두_번째_스냅샷은_거부하고_원본을_보존한다() -> Result<(), Box<dyn Error>> {
+fn 빈_폴더로_참여하면_받은_share_id로_루트를_등록한다() -> Result<(), Box<dyn Error>> {
     let dir = test_dir()?;
     let root = dir.join("root");
     let db_path = dir.join("snapshot.db");
     fs::create_dir(&root)?;
-    fs::write(root.join("first"), b"first")?;
-    let root_id = register_root(&root, &db_path, crate::DeviceId::from_cert(b"test"))?;
-    fs::write(root.join("second"), b"second")?;
+    let share_id = ShareId::generate();
 
-    let error = create_initial_snapshot_for_test(root_id, &db_path)
-        .expect_err("duplicate snapshot must fail");
+    let root_id = join_share_root(
+        &root,
+        &db_path,
+        crate::DeviceId::from_cert(b"test"),
+        share_id,
+    )?;
 
-    assert!(matches!(error, EngineError::SnapshotAlreadyExists(id) if id == root_id));
     let conn = rfsync_storage::open(&db_path)?;
-    let names: Vec<String> = conn
-        .prepare("SELECT name FROM files")?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    assert_eq!(names, ["first"]);
+    let saved = rfsync_storage::get_root(&conn, root_id)?.ok_or("missing root")?;
+    assert_eq!(ShareId::from_bytes(saved.share_id), share_id);
+    assert!(rfsync_storage::get_files_by_root_id(&conn, root_id)?.is_empty());
     drop(conn);
     fs::remove_dir_all(dir)?;
     Ok(())
 }
 
 #[test]
-fn 없는_루트의_스냅샷은_거부한다() -> Result<(), Box<dyn Error>> {
+fn 비어있지_않은_폴더로는_참여할_수_없다() -> Result<(), Box<dyn Error>> {
     let dir = test_dir()?;
-    let result = create_initial_snapshot_for_test(42, &dir.join("snapshot.db"));
-    assert!(matches!(result, Err(EngineError::RootNotFound(42))));
+    let root = dir.join("root");
+    let db_path = dir.join("snapshot.db");
+    fs::create_dir(&root)?;
+    fs::write(root.join("existing"), b"data")?;
+
+    let result = join_share_root(
+        &root,
+        &db_path,
+        crate::DeviceId::from_cert(b"test"),
+        ShareId::generate(),
+    );
+
+    assert!(
+        matches!(result, Err(EngineError::IsNotEmptyDir(path)) if path == root.canonicalize()?)
+    );
+    let conn = rfsync_storage::open(&db_path)?;
+    assert!(rfsync_storage::list_roots(&conn)?.is_empty());
+    drop(conn);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn 이미_있는_share_id로는_참여할_수_없다() -> Result<(), Box<dyn Error>> {
+    let dir = test_dir()?;
+    let first = dir.join("first");
+    let second = dir.join("second");
+    let db_path = dir.join("snapshot.db");
+    fs::create_dir(&first)?;
+    fs::create_dir(&second)?;
+    let me = crate::DeviceId::from_cert(b"test");
+    let first_id = register_root(&first, &db_path, me)?;
+    let conn = rfsync_storage::open(&db_path)?;
+    let share_id = ShareId::from_bytes(
+        rfsync_storage::get_root(&conn, first_id)?
+            .ok_or("missing root")?
+            .share_id,
+    );
+
+    let result = join_share_root(&second, &db_path, me, share_id);
+
+    assert!(matches!(result, Err(EngineError::RootAlreadyExists(id)) if id == share_id));
+    assert_eq!(rfsync_storage::list_roots(&conn)?.len(), 1);
+    drop(conn);
     fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -124,13 +164,9 @@ fn 경로를_표현할_수_없으면_스냅샷을_롤백한다() -> Result<(), B
     let conn = rfsync_storage::open(&db_path)?;
     let absolute_root = root.canonicalize()?;
     let local_path = absolute_root.to_str().ok_or("non-UTF-8 test path")?;
-    let saved_root = rfsync_storage::get_root_by_path(&conn, local_path)?.ok_or("missing root")?;
-    assert!(!saved_root.has_snapshot);
-    let folders: i64 = conn.query_row(
-        "SELECT count(*) FROM folders WHERE root_id = ?1",
-        [saved_root.id],
-        |row| row.get(0),
-    )?;
+    // 루트 추가와 스냅샷이 한 트랜잭션이므로 루트도 남지 않는다.
+    assert!(rfsync_storage::get_root_by_path(&conn, local_path)?.is_none());
+    let folders: i64 = conn.query_row("SELECT count(*) FROM folders", [], |row| row.get(0))?;
     assert_eq!(folders, 0);
     drop(conn);
     fs::remove_dir_all(dir)?;

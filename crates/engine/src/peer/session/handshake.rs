@@ -1,7 +1,9 @@
 //! 연결 직후 한 번 하는 핸드셰이크: `Hello`와 파일 목록을 한 스트림으로 주고받는다.
 
+use std::collections::HashMap;
+
 use rfsync_network::{QuicConnection, QuicRecvStream, QuicSendStream, accept_stream, open_stream};
-use rfsync_protocol::{Entry, Message, PROTOCOL_VERSION, read_frame, write_frame};
+use rfsync_protocol::{Entry, Message, PROTOCOL_VERSION, ShareId, read_frame, write_frame};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::SessionRole;
@@ -16,21 +18,21 @@ pub(super) struct ControlStream {
 /// 상대가 보낸 핸드셰이크 내용.
 pub(super) struct PeerHandshake {
     pub(super) version: u16,
-    pub(super) index: Vec<Entry>,
+    pub(super) shares: HashMap<ShareId, Vec<Entry>>,
 }
 
 /// 연결을 시작한 쪽은 스트림을 열고, 받은 쪽은 스트림을 받아 `Hello`와 파일 목록을 주고받는다.
 pub(super) async fn handshake(
     conn: &QuicConnection,
     role: SessionRole,
-    index: &[Entry],
+    shares: HashMap<ShareId, Vec<Entry>>,
 ) -> Result<(ControlStream, PeerHandshake), EngineError> {
     let (mut send, mut recv) = match role {
         SessionRole::Dialer => open_stream(conn).await?,
         SessionRole::Acceptor => accept_stream(conn).await?,
     };
 
-    let peer = exchange(&mut send, &mut recv, index).await?;
+    let peer = exchange(&mut send, &mut recv, shares).await?;
     Ok((ControlStream { send, recv }, peer))
 }
 
@@ -39,7 +41,7 @@ pub(super) async fn handshake(
 pub(super) async fn exchange(
     send: &mut (impl AsyncWrite + Unpin),
     recv: &mut (impl AsyncRead + Unpin),
-    index: &[Entry],
+    shares: HashMap<ShareId, Vec<Entry>>,
 ) -> Result<PeerHandshake, EngineError> {
     let write = async {
         write_frame(
@@ -49,13 +51,7 @@ pub(super) async fn exchange(
             },
         )
         .await?;
-        write_frame(
-            send,
-            &Message::Index {
-                entries: index.to_vec(),
-            },
-        )
-        .await?;
+        write_frame(send, &Message::Index { shares }).await?;
         Ok::<(), EngineError>(())
     };
 
@@ -63,13 +59,11 @@ pub(super) async fn exchange(
         let Message::Hello { version } = read_frame(recv).await? else {
             return Err(EngineError::UnexpectedMessage("Hello"));
         };
-        let Message::Index { entries } = read_frame(recv).await? else {
+        let Message::Index { shares } = read_frame(recv).await? else {
             return Err(EngineError::UnexpectedMessage("Index"));
         };
-        Ok::<PeerHandshake, EngineError>(PeerHandshake {
-            version,
-            index: entries,
-        })
+
+        Ok::<PeerHandshake, EngineError>(PeerHandshake { version, shares })
     };
 
     let ((), peer) = tokio::try_join!(write, read)?;

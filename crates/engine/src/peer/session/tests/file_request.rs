@@ -24,7 +24,7 @@ async fn 핸들을_통해_피어에게_파일을_요청한다() -> Result<(), Bo
                 Ok(())
             });
             let request = async {
-                let mut download = timeout(TIMEOUT, peer.handle.request_file("sub/a.txt"))
+                let mut download = timeout(TIMEOUT, peer.handle.request_file("sub/a.txt", share()))
                     .await??
                     .ok_or("파일이 없다고 답했다")?;
                 assert_eq!(download.size, 5);
@@ -57,7 +57,8 @@ async fn 피어에게_파일이_없으면_none을_반환한다() -> Result<(), B
                 Ok(())
             });
             let request = async {
-                let download = timeout(TIMEOUT, peer.handle.request_file("missing.txt")).await??;
+                let download =
+                    timeout(TIMEOUT, peer.handle.request_file("missing.txt", share())).await??;
                 assert!(download.is_none());
                 Ok::<(), Box<dyn Error>>(())
             };
@@ -85,7 +86,7 @@ async fn 피어가_예상치_못한_메시지로_답하면_실패한다() -> Res
                 Ok(())
             });
             let request = async {
-                let result = timeout(TIMEOUT, peer.handle.request_file("a.txt")).await?;
+                let result = timeout(TIMEOUT, peer.handle.request_file("a.txt", share())).await?;
                 assert!(matches!(result, Err(EngineError::UnexpectedMessage(_))));
                 Ok::<(), Box<dyn Error>>(())
             };
@@ -98,8 +99,7 @@ async fn 피어가_예상치_못한_메시지로_답하면_실패한다() -> Res
 }
 
 #[tokio::test]
-async fn 요청마다_별도_스트림을_써서_다운로드가_겹칠_수_있다() -> Result<(), Box<dyn Error>>
-{
+async fn 요청마다_별도_스트림을_써서_다운로드가_겹칠_수_있다() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     fixture.pair_peer()?;
     let (events, mut received) = mpsc::channel(8);
@@ -113,7 +113,7 @@ async fn 요청마다_별도_스트림을_써서_다운로드가_겹칠_수_있�
                 let mut pending = Vec::new();
                 for _ in 0..2 {
                     let (send, mut recv) = timeout(TIMEOUT, accept_stream(&peer.conn)).await??;
-                    let Message::FileRequest { path } =
+                    let Message::FileRequest { path, .. } =
                         timeout(TIMEOUT, read_frame(&mut recv)).await??
                     else {
                         return Err::<(), Box<dyn Error>>("FileRequest가 아니다".into());
@@ -137,7 +137,7 @@ async fn 요청마다_별도_스트림을_써서_다운로드가_겹칠_수_있�
             let fetch = |path: &'static str| {
                 let handle = peer.handle.clone();
                 async move {
-                    let mut download = timeout(TIMEOUT, handle.request_file(path))
+                    let mut download = timeout(TIMEOUT, handle.request_file(path, share()))
                         .await??
                         .ok_or("파일이 없다고 답했다")?;
                     let content = timeout(TIMEOUT, download.reader.read_to_end(1024)).await??;

@@ -1,11 +1,15 @@
 use std::path::PathBuf;
 
-use rfsync_ipc::{IpcError, Request, Response, read_frame_async, write_frame_async};
+use rfsync_ipc::{IpcError, Request, Response, RootInfo, read_frame_async, write_frame_async};
+use rfsync_protocol::ShareId;
 use tokio::{io::AsyncReadExt, net::UnixStream};
 use tracing::debug;
 
 use super::IpcContext;
-use crate::peer::{bind_pair_listener, pair_connect, pair_listen};
+use crate::{
+    local::all_roots,
+    peer::{bind_pair_listener, pair_connect, pair_listen},
+};
 
 /// 연결 하나에서 요청 하나를 읽고 응답한다.
 pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcError> {
@@ -19,6 +23,10 @@ pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Resu
                 Ok(()) => paired(context),
                 Err(e) => Response::Error(e.to_string()),
             }
+        }
+        Request::Roots => return roots(stream, context).await,
+        Request::JoinRoot { share_id, path } => {
+            join_root(context, ShareId::from_bytes(share_id), path).await
         }
     };
     write_frame_async(&mut stream, &response).await
@@ -74,4 +82,54 @@ async fn pair_listen_request(mut stream: UnixStream, context: &IpcContext) -> Re
         }
     };
     write_frame_async(&mut writer, &response).await
+}
+
+/// 내 장치 루트 목록 결과를 보낸다
+async fn roots(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcError> {
+    let db_path = context.db_path.clone();
+
+    match tokio::task::spawn_blocking(move || all_roots(&db_path)).await {
+        Ok(Ok(roots)) => {
+            let results = roots
+                .into_iter()
+                .map(|root| RootInfo {
+                    path: root.path.to_string_lossy().to_string(),
+                    share: root.share_id.to_string(),
+                })
+                .collect();
+
+            write_frame_async(&mut stream, &Response::Roots(results)).await?;
+            write_frame_async(&mut stream, &Response::Ok).await?;
+            Ok(())
+        }
+        Ok(Err(e)) => write_frame_async(&mut stream, &Response::Error(e.to_string())).await,
+        Err(e) => {
+            write_frame_async(
+                &mut stream,
+                &Response::Error(format!("조회 작업이 중단되었습니다: {e}")),
+            )
+            .await
+        }
+    }
+}
+
+/// 받은 share_id로 빈폴더를 루트로 등록한다
+async fn join_root(context: &IpcContext, share_id: ShareId, path: PathBuf) -> Response {
+    if !path.is_absolute() {
+        return Response::Error("경로는 절대 경로여야 합니다".into());
+    }
+
+    let db_path = context.db_path.clone();
+    let me = crate::DeviceId::from_cert(&context.cert);
+    match tokio::task::spawn_blocking(move || crate::join_share_root(&path, &db_path, me, share_id))
+        .await
+    {
+        Ok(Ok(_)) => {
+            // 가득 차 있어도 받는 쪽이 곧 읽을 것이므로 무시한다.
+            let _ = context.root_added.try_send(());
+            Response::Ok
+        }
+        Ok(Err(e)) => Response::Error(e.to_string()),
+        Err(e) => Response::Error(format!("등록 작업이 중단되었습니다: {e}")),
+    }
 }

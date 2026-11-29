@@ -9,7 +9,7 @@ use crate::error::EngineError;
 /// (`Path::components`가 가운데의 `.`과 겹친 `/`는 없애 주므로 `a/./b`는 `a/b`로 통과한다.)
 ///
 /// 심볼릭 링크로 루트 밖을 가리키는 경우는 이 함수가 막지 못한다. 파일을 열기 직전에 따로 확인해야 한다.
-pub(crate) fn resolve_in_root(root: &Path, requested: &str) -> Result<PathBuf, EngineError> {
+pub(crate) fn resolve_in_root(root_path: &Path, requested: &str) -> Result<PathBuf, EngineError> {
     let relative = Path::new(requested);
     let is_plain = !requested.is_empty()
         && !requested.contains(['\0', '\\'])
@@ -20,7 +20,7 @@ pub(crate) fn resolve_in_root(root: &Path, requested: &str) -> Result<PathBuf, E
     if !is_plain {
         return Err(EngineError::InvalidEntryPath(relative.to_path_buf()));
     }
-    Ok(root.join(relative))
+    Ok(root_path.join(relative))
 }
 
 #[cfg(test)]

@@ -3,7 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rfsync_protocol::DeviceId;
+use rfsync_fs::FsEntry;
+use rfsync_protocol::{DeviceId, ShareId};
 use rfsync_storage::{DbConnection, Root, error::StorageError};
 
 use self::{
@@ -29,25 +30,20 @@ fn begin_write(conn: &mut DbConnection) -> Result<rfsync_storage::Transaction<'_
 
 pub fn create_initial_snapshot(
     conn: &mut DbConnection,
-    root_id: i64,
     me: DeviceId,
-) -> Result<(), EngineError> {
-    let root =
-        rfsync_storage::get_root(conn, root_id)?.ok_or(EngineError::RootNotFound(root_id))?;
+    local_path: &str,
+    share_id: ShareId,
+    entries: &[FsEntry],
+) -> Result<i64, EngineError> {
+    let tx = begin_write(conn)?;
 
-    if root.has_snapshot {
-        return Err(EngineError::SnapshotAlreadyExists(root_id));
-    }
-
-    let entries = rfsync_fs::scan(Path::new(&root.local_path))?;
+    let root_id = rfsync_storage::insert_root(&tx, local_path, share_id.as_bytes())?;
 
     let mut folder_ids = HashMap::<PathBuf, i64>::new();
-
-    let tx = begin_write(conn)?;
     let root_folder_id = rfsync_storage::insert_folder(&tx, root_id, "")?;
     folder_ids.insert(PathBuf::new(), root_folder_id);
 
-    for entry in &entries {
+    for entry in entries {
         if entry.is_dir() {
             let relative_path = portable_path(&entry.path)?;
             let folder_id = rfsync_storage::insert_folder(&tx, root_id, &relative_path)?;
@@ -60,13 +56,9 @@ pub fn create_initial_snapshot(
         rfsync_storage::insert_file(&tx, &file)?;
     }
 
-    if !rfsync_storage::mark_root_has_snapshot(&tx, root_id)? {
-        return Err(EngineError::RootNotFound(root_id));
-    }
-
     tx.commit().map_err(StorageError::from)?;
 
-    Ok(())
+    Ok(root_id)
 }
 
 /// root 전체 동기화

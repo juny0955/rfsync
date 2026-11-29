@@ -111,6 +111,19 @@ pub fn scan_path(root: &Path, path: &Path) -> Result<Option<FsEntry>, FsError> {
     unreachable!("unreachable")
 }
 
+/// 빈 폴더인지 확인
+///
+/// 추후 무시 규칙 추가
+/// true: 비어있음
+/// false: 비어있지 않음
+pub fn is_empty_dir(path: &Path) -> Result<bool, FsError> {
+    match path.read_dir()?.next() {
+        Some(Ok(_)) => Ok(false),
+        None => Ok(true),
+        Some(Err(e)) => Err(FsError::from(e)),
+    }
+}
+
 fn hash_file(file: &File) -> Result<String, FsError> {
     let mut hasher = blake3::Hasher::new();
     hasher.update_reader(file)?;

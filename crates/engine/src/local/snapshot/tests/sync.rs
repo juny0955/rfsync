@@ -8,10 +8,8 @@ use std::{
 
 use rfsync_protocol::{Causality, VersionVector};
 
-use super::{
-    create_initial_snapshot_for_test, sync_path_for_test, sync_root_for_test, test_device,
-};
-use crate::{error::EngineError, watch_root};
+use super::{sync_path_for_test, sync_root_for_test, test_device};
+use crate::{error::EngineError, register_root};
 
 type Snapshot = (Vec<String>, Vec<(String, i64)>);
 
@@ -34,17 +32,18 @@ impl Fixture {
         let root = dir.join("root");
         let db = dir.join("snapshot.db");
         fs::create_dir_all(&root)?;
-        let conn = rfsync_storage::open(&db)?;
-        let root_id = rfsync_storage::insert_root(
-            &conn,
-            root.canonicalize()?.to_str().ok_or("non-UTF-8 test path")?,
-        )?;
         Ok(Self {
             dir,
             root,
             db,
-            root_id,
+            root_id: 0,
         })
+    }
+
+    /// 지금 폴더 내용으로 루트를 등록하고 초기 스냅샷을 만든다. 이후 `root_id`를 쓸 수 있다.
+    fn init(&mut self) -> Result<(), Box<dyn Error>> {
+        self.root_id = register_root(&self.root, &self.db, test_device())?;
+        Ok(())
     }
 
     fn snapshot(&self) -> Result<Snapshot, Box<dyn Error>> {
@@ -89,13 +88,13 @@ impl Drop for Fixture {
 
 #[test]
 fn sync_root는_변경을_반영하고_바뀌지_않은_파일은_보존한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::create_dir_all(f.root.join("removed/nested"))?;
     fs::write(f.root.join("removed/nested/old"), b"old")?;
     fs::write(f.root.join("modified"), b"old")?;
     fs::write(f.root.join("deleted"), b"old")?;
     fs::write(f.root.join("unchanged"), b"same")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::remove_dir_all(f.root.join("removed"))?;
     fs::remove_file(f.root.join("deleted"))?;
     fs::write(f.root.join("modified"), b"changed")?;
@@ -125,13 +124,13 @@ fn sync_root는_변경을_반영하고_바뀌지_않은_파일은_보존한다()
 
 #[test]
 fn sync_path는_선택한_폴더_트리만_갱신한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::create_dir_all(f.root.join("docs/old"))?;
     fs::create_dir(f.root.join("docs-old"))?;
     fs::write(f.root.join("docs/old/file"), b"old")?;
     fs::write(f.root.join("docs/change"), b"old")?;
     fs::write(f.root.join("docs-old/keep"), b"outside")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::remove_dir_all(f.root.join("docs/old"))?;
     fs::write(f.root.join("docs/change"), b"changed")?;
     fs::create_dir(f.root.join("docs/new"))?;
@@ -162,8 +161,8 @@ fn sync_path는_선택한_폴더_트리만_갱신한다() -> Result<(), Box<dyn 
 
 #[test]
 fn sync_path는_파일_생성_수정_삭제를_처리한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    let mut f = Fixture::new()?;
+    f.init()?;
     let target = Path::new("file");
     fs::write(f.root.join(target), b"new")?;
     sync_path_for_test(f.root_id, &f.db, target)?;
@@ -188,10 +187,10 @@ fn sync_path는_파일_생성_수정_삭제를_처리한다() -> Result<(), Box<
 
 #[test]
 fn sync_path는_파일과_폴더_전환_및_폴더_삭제를_처리한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     let target = Path::new("item");
     fs::write(f.root.join(target), b"old")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::remove_file(f.root.join(target))?;
     fs::create_dir_all(f.root.join("item/nested"))?;
     fs::write(f.root.join("item/nested/file"), b"new")?;
@@ -229,9 +228,9 @@ fn sync_path는_파일과_폴더_전환_및_폴더_삭제를_처리한다() -> R
 #[cfg(unix)]
 #[test]
 fn sync_path는_하위_트리에_잘못된_경로가_있으면_롤백한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("item"), b"original")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     let before = f.snapshot()?;
     fs::remove_file(f.root.join("item"))?;
     fs::create_dir(f.root.join("item"))?;
@@ -248,9 +247,9 @@ fn sync_path는_하위_트리에_잘못된_경로가_있으면_롤백한다() ->
 #[cfg(unix)]
 #[test]
 fn sync_root는_추가된_경로가_잘못되면_롤백한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("original"), b"original")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     let before = f.snapshot()?;
     fs::remove_file(f.root.join("original"))?;
     fs::write(f.root.join("invalid\\name"), b"new")?;
@@ -264,20 +263,10 @@ fn sync_root는_추가된_경로가_잘못되면_롤백한다() -> Result<(), Bo
 }
 
 #[test]
-fn 초기화되지_않은_루트의_동기화는_거부한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
-    assert!(
-        matches!(watch_root(f.root_id, &f.db, super::test_device()), Err(EngineError::NotInitializedRoot(id)) if id == f.root_id)
-    );
-    Ok(())
-}
-
-#[test]
-fn 파일을_삭제하면_톰스톤을_남기고_다시_만들면_같은_행을_되살린다()
--> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+fn 파일을_삭제하면_톰스톤을_남기고_다시_만들면_같은_행을_되살린다() -> Result<(), Box<dyn Error>> {
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"hello")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     let conn = rfsync_storage::open(&f.db)?;
     let before = rfsync_storage::get_file_by_folder_and_name(&conn, f.root_id, "", "memo")?
         .ok_or("missing file")?;
@@ -303,11 +292,11 @@ fn 파일을_삭제하면_톰스톤을_남기고_다시_만들면_같은_행을_
 
 #[test]
 fn 폴더를_삭제하면_안의_파일_톰스톤을_남긴다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::create_dir_all(f.root.join("docs/nested"))?;
     fs::write(f.root.join("docs/a"), b"a")?;
     fs::write(f.root.join("docs/nested/b"), b"bb")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
 
     fs::remove_dir_all(f.root.join("docs"))?;
     sync_path_for_test(f.root_id, &f.db, Path::new("docs"))?;
@@ -349,8 +338,8 @@ fn stored_version(f: &Fixture, folder: &str, name: &str) -> Result<VersionVector
 
 #[test]
 fn sync_root는_새_파일에_내_첫_버전을_부여한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    let mut f = Fixture::new()?;
+    f.init()?;
     fs::write(f.root.join("new"), b"hello")?;
 
     sync_root_for_test(f.root_id, &f.db)?;
@@ -361,9 +350,9 @@ fn sync_root는_새_파일에_내_첫_버전을_부여한다() -> Result<(), Box
 
 #[test]
 fn sync_path는_새_파일에_내_첫_버전을_부여한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::create_dir(f.root.join("docs"))?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::write(f.root.join("docs/new"), b"hello")?;
 
     sync_path_for_test(f.root_id, &f.db, Path::new("docs/new"))?;
@@ -374,9 +363,9 @@ fn sync_path는_새_파일에_내_첫_버전을_부여한다() -> Result<(), Box
 
 #[test]
 fn sync_root는_내용이_바뀌면_내_카운터를_올린다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
 
     fs::write(f.root.join("memo"), b"two")?;
     sync_root_for_test(f.root_id, &f.db)?;
@@ -390,9 +379,9 @@ fn sync_root는_내용이_바뀌면_내_카운터를_올린다() -> Result<(), B
 
 #[test]
 fn sync_path는_내용이_바뀌면_내_카운터를_올린다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
 
     fs::write(f.root.join("memo"), b"two")?;
     sync_path_for_test(f.root_id, &f.db, Path::new("memo"))?;
@@ -406,9 +395,9 @@ fn sync_path는_내용이_바뀌면_내_카운터를_올린다() -> Result<(), B
 
 #[test]
 fn 수정_시각만_바뀌면_버전을_유지한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::write(f.root.join("memo"), b"two")?;
     sync_root_for_test(f.root_id, &f.db)?;
     let conn = rfsync_storage::open(&f.db)?;
@@ -443,9 +432,9 @@ fn 수정_시각만_바뀌면_버전을_유지한다() -> Result<(), Box<dyn Err
 
 #[test]
 fn 삭제된_파일을_다시_만들면_버전이_앞으로_나아간다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::write(f.root.join("memo"), b"two")?;
     sync_path_for_test(f.root_id, &f.db, Path::new("memo"))?;
     fs::remove_file(f.root.join("memo"))?;
@@ -463,10 +452,10 @@ fn 삭제된_파일을_다시_만들면_버전이_앞으로_나아간다() -> Re
 
 #[test]
 fn 파일을_삭제하면_sync_path와_sync_root_모두_내_카운터를_올린다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("by_path"), b"a")?;
     fs::write(f.root.join("by_root"), b"b")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     // 초기 스냅샷이 1이고, 한 번 고쳐서 2로 만든다.
     fs::write(f.root.join("by_path"), b"aa")?;
     fs::write(f.root.join("by_root"), b"bb")?;
@@ -484,11 +473,11 @@ fn 파일을_삭제하면_sync_path와_sync_root_모두_내_카운터를_올린�
 
 #[test]
 fn 폴더를_삭제하면_안의_모든_파일의_카운터를_올린다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::create_dir_all(f.root.join("docs/nested"))?;
     fs::write(f.root.join("docs/a"), b"a")?;
     fs::write(f.root.join("docs/nested/b"), b"b")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::write(f.root.join("docs/a"), b"aa")?;
     fs::write(f.root.join("docs/nested/b"), b"bb")?;
     sync_path_for_test(f.root_id, &f.db, Path::new("docs"))?;
@@ -503,10 +492,10 @@ fn 폴더를_삭제하면_안의_모든_파일의_카운터를_올린다() -> Re
 
 #[test]
 fn 이미_삭제된_파일은_이후_이벤트에서도_버전을_유지한다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::create_dir(f.root.join("docs"))?;
     fs::write(f.root.join("docs/a"), b"a")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     fs::remove_file(f.root.join("docs/a"))?;
     sync_path_for_test(f.root_id, &f.db, Path::new("docs/a"))?;
     let deleted = stored_version(&f, "docs", "a")?;
@@ -523,9 +512,9 @@ fn 이미_삭제된_파일은_이후_이벤트에서도_버전을_유지한다()
 
 #[test]
 fn 파일을_폴더로_바꾸면_이전_파일의_카운터를_올린다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("item"), b"file")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
 
     fs::remove_file(f.root.join("item"))?;
     fs::create_dir(f.root.join("item"))?;
@@ -571,11 +560,10 @@ fn peer_version(times: u32) -> VersionVector {
 }
 
 #[test]
-fn 받은_파일은_sync_path와_sync_root_모두_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>>
-{
-    let f = Fixture::new()?;
+fn 받은_파일은_sync_path와_sync_root_모두_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>> {
+    let mut f = Fixture::new()?;
     fs::create_dir(f.root.join("docs"))?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
 
     fs::write(f.root.join("docs/by_path"), b"one")?;
     put_pending(&f, "docs/by_path", b"one", false, &peer_version(2))?;
@@ -596,10 +584,10 @@ fn 받은_파일은_sync_path와_sync_root_모두_피어의_버전을_유지한�
 }
 
 #[test]
-fn 받은_파일을_다시_수정하면_피어의_이력을_합치고_내_카운터를_올린다()
--> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+fn 받은_파일을_다시_수정하면_피어의_이력을_합치고_내_카운터를_올린다() -> Result<(), Box<dyn Error>>
+{
+    let mut f = Fixture::new()?;
+    f.init()?;
     fs::write(f.root.join("memo"), b"received")?;
     put_pending(&f, "memo", b"received", false, &peer_version(1))?;
     sync_path_for_test(f.root_id, &f.db, Path::new("memo"))?;
@@ -615,11 +603,10 @@ fn 받은_파일을_다시_수정하면_피어의_이력을_합치고_내_카운
 }
 
 #[test]
-fn 내용과_맞지_않는_대기_기록은_그대로_둔다() -> Result<(), Box<dyn Error>>
-{
-    let f = Fixture::new()?;
+fn 내용과_맞지_않는_대기_기록은_그대로_둔다() -> Result<(), Box<dyn Error>> {
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     // 받기로 한 내용(other)과 디스크의 내용이 달라, 받은 기록으로 볼 수 없다.
     fs::write(f.root.join("memo"), b"edited")?;
     put_pending(&f, "memo", b"other", false, &peer_version(1))?;
@@ -634,9 +621,9 @@ fn 내용과_맞지_않는_대기_기록은_그대로_둔다() -> Result<(), Box
 
 #[test]
 fn 삭제_이벤트는_내용_대기_기록을_소비하지_않는다() -> Result<(), Box<dyn Error>> {
-    let f = Fixture::new()?;
+    let mut f = Fixture::new()?;
     fs::write(f.root.join("memo"), b"one")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     // 받는 도중 옛 파일이 지워지는 이벤트가 먼저 와도, 내용을 받는 기록은 남아야 한다.
     fs::remove_file(f.root.join("memo"))?;
     put_pending(&f, "memo", b"incoming", false, &peer_version(1))?;
@@ -648,15 +635,14 @@ fn 삭제_이벤트는_내용_대기_기록을_소비하지_않는다() -> Resul
 }
 
 #[test]
-fn 피어가_삭제해서_지워진_파일은_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>>
-{
-    let f = Fixture::new()?;
+fn 피어가_삭제해서_지워진_파일은_피어의_버전을_유지한다() -> Result<(), Box<dyn Error>> {
+    let mut f = Fixture::new()?;
     fs::create_dir(f.root.join("docs"))?;
     fs::write(f.root.join("docs/by_path"), b"a")?;
     fs::write(f.root.join("by_root"), b"b")?;
     fs::create_dir(f.root.join("tree"))?;
     fs::write(f.root.join("tree/inner"), b"c")?;
-    create_initial_snapshot_for_test(f.root_id, &f.db)?;
+    f.init()?;
     let mut theirs = my_version(1);
     theirs.bump(rfsync_protocol::DeviceId::from_cert(b"peer"));
 

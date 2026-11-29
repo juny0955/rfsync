@@ -94,8 +94,21 @@ impl Fixture {
         devices_rx: mpsc::Receiver<()>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), EngineError> {
-        let index = load_index(&self.db_path)?;
+        let index = daemon_shares(&self.db_path)?;
         let (_index, index_rx) = watch::channel(Arc::new(index));
+        self.run_indexed(events, devices_rx, index_rx, shutdown)
+            .await
+    }
+
+    /// `run_full`과 같지만 데몬이 보낼 내 목록을 DB가 아니라 주어진 watch에서 읽는다.
+    /// 테스트가 송신구로 목록을 바꿔 세션의 반응을 볼 수 있다.
+    async fn run_indexed(
+        &self,
+        events: mpsc::Sender<PeerEvent>,
+        devices_rx: mpsc::Receiver<()>,
+        index_rx: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), EngineError> {
         run(
             &self.daemon,
             self.port,
@@ -154,6 +167,38 @@ impl Fixture {
         self.with_daemon_events(events, scenario).await
     }
 
+    /// `with_daemon_events`와 같지만 데몬의 내 목록을 주어진 watch에서 읽는다.
+    async fn with_daemon_index<F, Fut>(
+        &self,
+        events: mpsc::Sender<PeerEvent>,
+        index_rx: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+        scenario: F,
+    ) -> Result<(), Box<dyn Error>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(), Box<dyn Error>>>,
+    {
+        let (stop, stopped) = oneshot::channel::<()>();
+        let (_devices, devices_rx) = mpsc::channel(1);
+        let scenario = async {
+            let result = scenario().await;
+            let _ = stop.send(());
+            result
+        };
+        let (daemon, scenario) = timeout(TIMEOUT, async {
+            tokio::join!(
+                self.run_indexed(events, devices_rx, index_rx, async {
+                    let _ = stopped.await;
+                }),
+                scenario
+            )
+        })
+        .await?;
+
+        daemon?;
+        scenario
+    }
+
     /// `with_daemon`과 같지만 세션이 보내는 이벤트를 주어진 송신구로 받는다.
     async fn with_daemon_events<F, Fut>(
         &self,
@@ -208,8 +253,24 @@ fn entry(path: &str) -> Entry {
     }
 }
 
+/// 테스트에서 상대 피어가 쓰는 share. 데몬이 이 share를 아는지는 세션이 따지지 않는다.
+fn share() -> ShareId {
+    ShareId::from_bytes([7; 16])
+}
+
+/// 상대 피어가 `share()` 하나만 가진 것처럼 보내는 파일 목록. 비어 있어도 share는 하나 있다.
 fn index_message(entries: Vec<Entry>) -> Message {
-    Message::Index { entries }
+    Message::Index {
+        shares: HashMap::from([(share(), entries)]),
+    }
+}
+
+/// 데몬이 핸드셰이크에서 보내는 내 목록: DB에 등록된 루트마다 share와 그 목록.
+fn daemon_shares(db_path: &Path) -> Result<HashMap<ShareId, Vec<Entry>>, EngineError> {
+    crate::local::all_roots(db_path)?
+        .into_iter()
+        .map(|root| Ok((root.share_id, load_index(db_path, root.id)?)))
+        .collect()
 }
 
 /// 상대 쪽에서 데몬이 보낸 첫 두 프레임(`Hello`, 파일 목록)을 그대로 읽는다.
@@ -319,6 +380,7 @@ where
     assert_eq!(
         request,
         Message::FileRequest {
+            share: share(),
             path: expected_path.to_owned()
         }
     );
@@ -330,4 +392,5 @@ mod exchange;
 mod file_request;
 mod file_serve;
 mod handshake;
+mod index_request;
 mod index_update;

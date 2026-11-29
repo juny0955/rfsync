@@ -13,13 +13,14 @@ fn register_root_with_files(
         &fixture.db_path,
         crate::DeviceId::from_cert(b"test"),
     )?;
-    let expected = index_message(load_index(&fixture.db_path)?);
+    let expected = Message::Index {
+        shares: daemon_shares(&fixture.db_path)?,
+    };
     Ok((root_dir, expected))
 }
 
 #[tokio::test]
-async fn 데몬에_연결한_피어에게_hello_다음_index를_보낸다() -> Result<(), Box<dyn Error>>
-{
+async fn 데몬에_연결한_피어에게_hello_다음_index를_보낸다() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     fixture.pair_peer()?;
     let (_root, expected) = register_root_with_files(&fixture)?;
@@ -74,7 +75,12 @@ async fn 등록된_루트가_없으면_빈_index를_보낸다() -> Result<(), Bo
 
             let (_, second) = read_handshake(&mut recv).await?;
 
-            assert_eq!(second, index_message(Vec::new()));
+            assert_eq!(
+                second,
+                Message::Index {
+                    shares: HashMap::new()
+                }
+            );
             Ok(())
         })
         .await
@@ -101,8 +107,7 @@ async fn 핸드셰이크_후에도_연결을_열어_둔다() -> Result<(), Box<d
 }
 
 #[tokio::test]
-async fn 피어가_예상치_못한_메시지를_보내도_연결을_열어_둔다()
--> Result<(), Box<dyn Error>> {
+async fn 피어가_예상치_못한_메시지를_보내도_연결을_열어_둔다() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     fixture.pair_peer()?;
 

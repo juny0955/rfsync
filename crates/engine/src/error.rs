@@ -3,7 +3,7 @@ use std::{io, num::TryFromIntError, path::PathBuf, time::SystemTimeError};
 use rfsync_fs::error::FsError;
 use rfsync_ipc::IpcError;
 use rfsync_network::NetworkError;
-use rfsync_protocol::ProtocolError;
+use rfsync_protocol::{ProtocolError, ShareId};
 use rfsync_storage::error::StorageError;
 use thiserror::Error;
 
@@ -24,14 +24,14 @@ pub enum EngineError {
     #[error("저장된 폴더를 찾을 수 없습니다: {}", .0.display())]
     FolderNotFound(PathBuf),
 
+    #[error("비어있지 않은 폴더입니다: {}", .0.display())]
+    IsNotEmptyDir(PathBuf),
+
     #[error("등록되지 않은 root입니다: {0}")]
     RootNotFound(i64),
 
-    #[error("초기 스냅샵이 없는 root입니다: {0}")]
-    NotInitializedRoot(i64),
-
-    #[error("이미 스냅샷이 존재합니다: {0}")]
-    SnapshotAlreadyExists(i64),
+    #[error("이미 존재하는 root 입니다: {0}")]
+    RootAlreadyExists(ShareId),
 
     #[error("입출력 오류: {0}")]
     Io(#[from] io::Error),

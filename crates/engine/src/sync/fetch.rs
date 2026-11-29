@@ -5,7 +5,7 @@ use tracing::{info, warn};
 
 use crate::{
     error::EngineError,
-    local::{OnExisting, clear_pending, record_pending, save_received_file},
+    local::{LocalRoot, OnExisting, clear_pending, record_pending, save_received_file},
     peer::PeerHandle,
     sync::{blocking, compare::matches_entry},
 };
@@ -16,7 +16,7 @@ use crate::{
 /// 파일마다 새 스트림을 쓰므로 동시에 받을 수도 있지만, 지금은 순서대로 하나씩 받는다.
 pub(super) async fn fetch_entries(
     peer: PeerHandle,
-    root: PathBuf,
+    root: LocalRoot,
     db_path: PathBuf,
     missing: Vec<Entry>,
     updated: Vec<(Entry, [u8; 32])>,
@@ -26,6 +26,7 @@ pub(super) async fn fetch_entries(
             .iter()
             .map(|(entry, local_hash)| (entry, OnExisting::ReplaceIfHash(*local_hash))),
     );
+
     for (entry, on_existing) in targets {
         match fetch_file(&peer, &root, &db_path, entry, on_existing).await {
             Ok(FetchOutcome::Saved) => info!("파일을 받았습니다: {}", entry.path),
@@ -62,12 +63,12 @@ pub(super) enum FetchOutcome {
 /// 파일 하나를 요청하고, 응답 헤더가 목록의 값과 같을 때만 내용을 받아 저장한다.
 pub(super) async fn fetch_file(
     peer: &PeerHandle,
-    root: &Path,
+    root: &LocalRoot,
     db_path: &Path,
     entry: &Entry,
     on_existing: OnExisting,
 ) -> Result<FetchOutcome, EngineError> {
-    let Some(mut download) = peer.request_file(&entry.path).await? else {
+    let Some(mut download) = peer.request_file(&entry.path, root.share_id).await? else {
         return Ok(FetchOutcome::MissingOnPeer);
     };
     if !matches_entry(entry, download.size, &download.hash) {
@@ -77,7 +78,8 @@ pub(super) async fn fetch_file(
 
     // 감시자가 받은 파일을 내가 만든 것으로 오해하지 않도록, 파일이 생기기 전에 상대의 버전을 기록해 둔다.
     let (pending_db, pending_entry) = (db_path.to_path_buf(), entry.clone());
-    blocking(move || record_pending(&pending_db, &pending_entry, false)).await?;
+    let root_id = root.id;
+    blocking(move || record_pending(&pending_db, root_id, &pending_entry, false)).await?;
 
     let saved = save_received_file(
         root,
@@ -88,9 +90,10 @@ pub(super) async fn fetch_file(
         &mut download.reader,
     )
     .await;
+
     if let Err(e) = saved {
         // 파일이 생기지 않았으므로 기록도 지운다.
-        clear_pending_logged(db_path, &entry.path).await;
+        clear_pending_logged(db_path, root.id, &entry.path).await;
         return match e {
             EngineError::LocalChanged(_) => Ok(FetchOutcome::ChangedLocally),
             e => Err(e),
@@ -100,10 +103,10 @@ pub(super) async fn fetch_file(
 }
 
 /// 남은 `sync_pending` 기록을 지운다. 지우지 못해도 받는 일은 계속하므로 로그만 남긴다.
-pub(super) async fn clear_pending_logged(db_path: &Path, path: &str) {
+pub(super) async fn clear_pending_logged(db_path: &Path, root_id: i64, path: &str) {
     let (db_path, path) = (db_path.to_path_buf(), path.to_owned());
     let logged = path.clone();
-    if let Err(e) = blocking(move || clear_pending(&db_path, &path)).await {
+    if let Err(e) = blocking(move || clear_pending(&db_path, root_id, &path)).await {
         warn!("남은 수신 기록을 지우지 못했습니다: {logged}: {e}");
     }
 }

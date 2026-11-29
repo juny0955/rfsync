@@ -30,10 +30,19 @@ fn hash_of(content: &[u8]) -> [u8; 32] {
     *blake3::hash(content).as_bytes()
 }
 
+/// 저장 함수는 루트의 경로만 쓴다. id와 share는 아무 값이나 둔다.
+fn local_root(root: &TempDir) -> LocalRoot {
+    LocalRoot {
+        id: 1,
+        path: root.path().to_path_buf(),
+        share_id: rfsync_protocol::ShareId::from_bytes([0u8; 16]),
+    }
+}
+
 async fn save(root: &TempDir, requested: &str, content: &[u8]) -> Result<(), EngineError> {
     let mut reader = content;
     save_received_file(
-        root.path(),
+        &local_root(root),
         requested,
         content.len() as u64,
         hash_of(content),
@@ -84,7 +93,7 @@ async fn 해시가_맞지_않으면_실패하고_아무것도_남지_않는다()
     let mut reader: &[u8] = b"hello";
 
     let result = save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         5,
         hash_of(b"other"),
@@ -104,7 +113,7 @@ async fn 약속한_크기보다_일찍_끝나면_실패하고_아무것도_남�
     let mut reader: &[u8] = b"hello";
 
     let result = save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         10,
         hash_of(b"hello"),
@@ -124,7 +133,7 @@ async fn 약속한_크기보다_많이_와도_크기만큼만_읽는다() {
     let mut reader: &[u8] = b"helloEXTRA";
 
     save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         5,
         hash_of(b"hello"),
@@ -160,7 +169,7 @@ async fn 있는_파일이_예상한_내용이면_새_내용으로_바꾼다() {
     let mut reader: &[u8] = b"theirs";
 
     save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         6,
         hash_of(b"theirs"),
@@ -184,7 +193,7 @@ async fn 덮어쓰는_경우에도_해시가_틀리면_원래_파일을_그대�
     let mut reader: &[u8] = b"theirs";
 
     let result = save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         6,
         hash_of(b"other"),
@@ -209,7 +218,7 @@ async fn 받는_동안_내가_고친_파일은_덮어쓰지_않는다() {
     let mut reader: &[u8] = b"theirs";
 
     let result = save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         6,
         hash_of(b"theirs"),
@@ -232,7 +241,7 @@ async fn 받는_동안_내가_지운_파일은_되살리지_않는다() {
     let mut reader: &[u8] = b"theirs";
 
     let result = save_received_file(
-        root.path(),
+        &local_root(&root),
         "a.txt",
         6,
         hash_of(b"theirs"),

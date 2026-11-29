@@ -7,7 +7,7 @@ mod peer;
 mod sync;
 
 pub use config::{DEFAULT_PORT, db_path, socket_path};
-pub use local::{register_root, watch_root};
+pub use local::{join_share_root, register_root, watch_root};
 pub use peer::{Identity, connect, listen, load_or_create_identity};
-pub use rfsync_protocol::DeviceId;
+pub use rfsync_protocol::{DeviceId, ShareId};
 pub use sync::run;

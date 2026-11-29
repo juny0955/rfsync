@@ -9,9 +9,9 @@ fn channel() -> (tokio::io::DuplexStream, tokio::io::DuplexStream) {
 async fn exchange_in_time(
     send: &mut (impl AsyncWrite + Unpin),
     recv: &mut (impl AsyncRead + Unpin),
-    index: &[Entry],
+    shares: HashMap<ShareId, Vec<Entry>>,
 ) -> Result<PeerHandshake, EngineError> {
-    timeout(TIMEOUT, exchange(send, recv, index))
+    timeout(TIMEOUT, exchange(send, recv, shares))
         .await
         .expect("제한 시간 안에 끝나야 한다")
 }
@@ -20,17 +20,20 @@ async fn exchange_in_time(
 async fn 교환하면_양쪽이_상대의_index를_받는다() {
     let (mut a_to_b_write, mut a_to_b_read) = channel();
     let (mut b_to_a_write, mut b_to_a_read) = channel();
-    let a_index = vec![entry("a-only.txt")];
-    let b_index = vec![entry("b-only.txt"), entry("sub/b.txt")];
+    let a_shares = HashMap::from([(share(), vec![entry("a-only.txt")])]);
+    let b_shares = HashMap::from([
+        (share(), vec![entry("b-only.txt"), entry("sub/b.txt")]),
+        (ShareId::from_bytes([8; 16]), vec![entry("other.txt")]),
+    ]);
 
     let (a_got, b_got) = tokio::try_join!(
-        exchange_in_time(&mut a_to_b_write, &mut b_to_a_read, &a_index),
-        exchange_in_time(&mut b_to_a_write, &mut a_to_b_read, &b_index),
+        exchange_in_time(&mut a_to_b_write, &mut b_to_a_read, a_shares.clone()),
+        exchange_in_time(&mut b_to_a_write, &mut a_to_b_read, b_shares.clone()),
     )
     .unwrap();
 
-    assert_eq!(a_got.index, b_index);
-    assert_eq!(b_got.index, a_index);
+    assert_eq!(a_got.shares, b_shares);
+    assert_eq!(b_got.shares, a_shares);
     assert_eq!(a_got.version, PROTOCOL_VERSION);
     assert_eq!(b_got.version, PROTOCOL_VERSION);
 }
@@ -51,7 +54,7 @@ async fn 교환은_실패하지_않고_피어의_프로토콜_버전을_보고�
         .await
         .unwrap();
 
-    let peer = exchange_in_time(&mut my_write, &mut my_read, &[])
+    let peer = exchange_in_time(&mut my_write, &mut my_read, HashMap::new())
         .await
         .unwrap();
 
@@ -66,7 +69,7 @@ async fn 교환은_첫_메시지가_hello가_아니면_거부한다() {
         .await
         .unwrap();
 
-    let result = exchange_in_time(&mut my_write, &mut my_read, &[]).await;
+    let result = exchange_in_time(&mut my_write, &mut my_read, HashMap::new()).await;
 
     assert!(matches!(
         result,
@@ -81,7 +84,7 @@ async fn 교환은_두_번째_메시지가_index가_아니면_거부한다() {
     write_frame(&mut peer_write, &hello()).await.unwrap();
     write_frame(&mut peer_write, &hello()).await.unwrap();
 
-    let result = exchange_in_time(&mut my_write, &mut my_read, &[]).await;
+    let result = exchange_in_time(&mut my_write, &mut my_read, HashMap::new()).await;
 
     assert!(matches!(
         result,
@@ -95,7 +98,7 @@ async fn 교환은_피어가_보내기_전에_닫으면_실패한다() {
     let (peer_write, mut my_read) = channel();
     drop(peer_write);
 
-    let result = exchange_in_time(&mut my_write, &mut my_read, &[]).await;
+    let result = exchange_in_time(&mut my_write, &mut my_read, HashMap::new()).await;
 
     assert!(result.is_err());
 }
@@ -109,7 +112,12 @@ async fn 교환은_프레임_한도를_넘는_index를_보내지_않고_실패�
         .map(|i| entry(&format!("dir/{i:0>100}.txt")))
         .collect();
 
-    let result = exchange_in_time(&mut my_write, &mut my_read, &too_many).await;
+    let result = exchange_in_time(
+        &mut my_write,
+        &mut my_read,
+        HashMap::from([(share(), too_many)]),
+    )
+    .await;
 
     assert!(matches!(
         result,

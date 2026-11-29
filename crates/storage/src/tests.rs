@@ -37,7 +37,10 @@ fn 데이터베이스를_다시_열어도_데이터를_보존한다() -> Result<
     let path = dir.join("storage.db");
     {
         let conn = open(&path)?;
-        conn.execute("INSERT INTO roots (local_path) VALUES ('/example')", [])?;
+        conn.execute(
+            "INSERT INTO roots (local_path, share_id) VALUES ('/example', ?1)",
+            [[0u8; 16]],
+        )?;
     }
 
     {
