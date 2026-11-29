@@ -5,6 +5,7 @@ pub mod error;
 mod ipc;
 mod local;
 mod peer;
+mod plan;
 mod sync;
 
 pub use config::{DEFAULT_PORT, db_path, socket_path};

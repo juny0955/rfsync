@@ -98,7 +98,7 @@ pub(super) fn compare_index(local: &[Entry], remote: &[Entry]) -> IndexCompariso
 /// 새로 생겼거나, 내용(해시)이 바뀌었거나, 삭제 여부가 바뀐 항목만 담고, 담기는 것은 `after`의 항목이다.
 /// 파일을 지우면 `after`에 삭제 기록(`deleted`)이 남으므로 삭제도 여기에 담긴다.
 /// 같은 내용으로 다시 만든 경우도 삭제 여부가 바뀐 것이라 담긴다.
-pub(super) fn changed_entries(before: &[Entry], after: &[Entry]) -> Vec<Entry> {
+pub(crate) fn changed_entries(before: &[Entry], after: &[Entry]) -> Vec<Entry> {
     let before_state: HashMap<&str, (&[u8; 32], bool)> = before
         .iter()
         .map(|entry| (entry.path.as_str(), (&entry.hash, entry.deleted)))

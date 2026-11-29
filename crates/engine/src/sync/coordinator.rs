@@ -12,10 +12,10 @@ use tokio::sync::{
 use tracing::{info, warn};
 
 use crate::{
-    actions::{blocking, merge_versions, serve_file},
+    actions::{blocking, merge_versions, serve_file, spawn_transfers},
     local::{LocalRoot, all_roots, load_index, spawn_watcher},
     peer::{FileOffer, PeerEvent, PeerHandle},
-    sync::{compare::changed_entries, plan::SyncPlan},
+    plan::{SyncPlan, changed_entries},
 };
 
 pub(super) struct RootState {
@@ -44,7 +44,7 @@ impl RootState {
     ) -> bool {
         let plan = SyncPlan::new(&self.index, theirs, me, peer.device_id());
 
-        plan.transfers.spawn(peer, &self.root, db_path, me);
+        spawn_transfers(plan.transfers, peer, &self.root, db_path, me);
         self.merge_and_reload(db_path, plan.merge).await
     }
 

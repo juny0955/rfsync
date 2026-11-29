@@ -1,4 +1,4 @@
-//! 동시 수정 충돌 처리: 내가 진 파일을 골라(`lost_conflicts`), 내 내용을 `.sync-conflict-*`로 남기고(`preserve_file`)
+//! 동시 수정 충돌 처리: 내가 진 파일(`plan::LostConflict`)마다 내 내용을 `.sync-conflict-*`로 남기고(`preserve_file`)
 //! 이긴 상대 파일을 받는다(`resolve_conflicts`).
 
 use std::{
@@ -18,48 +18,8 @@ use crate::{
     error::EngineError,
     local::LocalRoot,
     peer::PeerHandle,
-    sync::conflict::{Winner, conflict_path, decide_winner},
+    plan::{LostConflict, conflict_path},
 };
-
-/// 충돌에서 내가 진 파일. 내 파일과 이긴 상대 파일의 짝이다.
-pub(crate) struct LostConflict {
-    mine: Entry,
-    theirs: Entry,
-}
-
-/// 동시에 고친 파일 중 내가 진 것만 골라낸다. 이긴 쪽은 아무것도 하지 않는다. 진 쪽이 내용을 남기고
-/// 이긴 쪽 파일을 받아 가면 양쪽이 같아진다. 상대 장치를 알 수 없으면 승자를 가릴 수 없어 건드리지 않는다.
-pub(crate) fn lost_conflicts(
-    mine: &[Entry],
-    conflicts: &[Entry],
-    me: DeviceId,
-    peer_id: Option<DeviceId>,
-) -> Vec<LostConflict> {
-    let Some(peer_id) = peer_id else {
-        if !conflicts.is_empty() {
-            warn!("상대 장치를 알 수 없어 동시에 고친 파일을 처리하지 않습니다");
-        }
-        return Vec::new();
-    };
-
-    let mut lost = Vec::new();
-    for theirs in conflicts {
-        let Some(mine) = mine.iter().find(|entry| entry.path == theirs.path) else {
-            continue;
-        };
-        match decide_winner(mine, theirs, me, peer_id) {
-            Winner::Mine => info!(
-                "동시에 고친 파일이 내 것이 이겨 유지합니다: {}",
-                theirs.path
-            ),
-            Winner::Theirs => lost.push(LostConflict {
-                mine: mine.clone(),
-                theirs: theirs.clone(),
-            }),
-        }
-    }
-    lost
-}
 
 /// 내가 진 파일을 하나씩 처리한다. 내 내용을 `.sync-conflict-*` 이름으로 남긴 뒤, 이긴 상대 파일을 받아 덮어쓴다.
 ///
