@@ -54,7 +54,11 @@ async fn add_root는_폴더를_루트로_등록한다() {
     let conn = rfsync_storage::open(&db).unwrap();
     let roots = rfsync_storage::list_roots(&conn).unwrap();
     assert_eq!(roots.len(), 1);
-    assert!(roots[0].has_snapshot);
+    assert!(
+        !rfsync_storage::get_files_by_root_id(&conn, roots[0].id)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

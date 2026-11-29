@@ -1,13 +1,31 @@
 use std::path::{Path, PathBuf};
 
 use rfsync_protocol::{DeviceId, ShareId};
-use uuid::Uuid;
 
 use super::snapshot::create_initial_snapshot;
 use crate::error::EngineError;
 
 /// 폴더를 루트로 등록하고 초기 스냅샷을 만든다. 스냅샷의 파일은 내가 처음 본 것이므로 `me`의 카운터가 1이다.
 pub fn register_root(root: &Path, db_path: &Path, me: DeviceId) -> Result<i64, EngineError> {
+    add_root(root, db_path, me, ShareId::generate(), false)
+}
+
+pub fn join_root(
+    root: &Path,
+    db_path: &Path,
+    me: DeviceId,
+    share_id: ShareId,
+) -> Result<i64, EngineError> {
+    add_root(root, db_path, me, share_id, true)
+}
+
+fn add_root(
+    root: &Path,
+    db_path: &Path,
+    me: DeviceId,
+    share_id: ShareId,
+    join: bool,
+) -> Result<i64, EngineError> {
     let mut conn = rfsync_storage::open(db_path)?;
 
     let absolute_root = root.canonicalize()?;
@@ -15,10 +33,17 @@ pub fn register_root(root: &Path, db_path: &Path, me: DeviceId) -> Result<i64, E
         .to_str()
         .ok_or_else(|| EngineError::InvalidRootPath(absolute_root.clone()))?;
 
-    let share_id = Uuid::new_v4();
-    let root_id = rfsync_storage::insert_root(&conn, local_path, *share_id.as_bytes())?;
+    if join && !rfsync_fs::is_empty_dir(&absolute_root)? {
+        return Err(EngineError::IsNotEmptyDir(absolute_root));
+    }
 
-    create_initial_snapshot(&mut conn, root_id, me)?;
+    if rfsync_storage::exists_root_by_share_id(&conn, share_id.as_bytes())? {
+        return Err(EngineError::RootAlreadyExists(share_id));
+    }
+
+    let entries = rfsync_fs::scan(Path::new(local_path))?;
+
+    let root_id = create_initial_snapshot(&mut conn, me, local_path, share_id, &entries)?;
     Ok(root_id)
 }
 

@@ -22,9 +22,6 @@ pub fn insert_folder(
     Ok(conn.last_insert_rowid())
 }
 
-// SELECT 컬럼 목록. row_to_folder의 인덱스 순서와 맞아야 한다.
-const FOLDER_COLUMNS: &str = "id, root_id, relative_path";
-
 pub fn get_folders_by_root_id(
     conn: &Connection,
     root_id: i64,
@@ -81,6 +78,9 @@ pub fn delete_folder_by_id(conn: &Connection, folder_id: i64) -> Result<bool, St
 
     Ok(deleted > 0)
 }
+
+// SELECT 컬럼 목록. row_to_folder의 인덱스 순서와 맞아야 한다.
+const FOLDER_COLUMNS: &str = "id, root_id, relative_path";
 
 fn row_to_folder(row: &rusqlite::Row<'_>) -> rusqlite::Result<Folder> {
     Ok(Folder {

@@ -48,10 +48,6 @@ fn watch(
     me: DeviceId,
     mut on_synced: impl FnMut() -> bool,
 ) -> Result<(), EngineError> {
-    if !root.has_snapshot {
-        return Err(EngineError::NotInitializedRoot(root.id));
-    }
-
     let (tx, rx) = mpsc::channel();
     let root_path = Path::new(&root.local_path);
     let _watcher = rfsync_fs::watch(root_path, tx)?;

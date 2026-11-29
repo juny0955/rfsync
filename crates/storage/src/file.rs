@@ -43,22 +43,6 @@ pub fn insert_file(conn: &Connection, file: &File) -> Result<i64, StorageError> 
     Ok(conn.last_insert_rowid())
 }
 
-// SELECT 컬럼 목록. row_to_file의 인덱스 순서와 맞아야 한다.
-const FILE_COLUMNS: &str = "
-    files.id,
-    files.folder_id,
-    files.name,
-    files.fsize,
-    files.hash,
-    files.modified_secs,
-    files.modified_nanos,
-    files.deleted,
-    files.version";
-
-const FILES_JOIN_FOLDERS: &str = "
-    FROM files
-    JOIN folders ON files.folder_id = folders.id";
-
 pub fn get_files_by_root_id(conn: &Connection, root_id: i64) -> Result<Vec<File>, StorageError> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {FILE_COLUMNS} {FILES_JOIN_FOLDERS} WHERE folders.root_id = ?1"
@@ -179,6 +163,22 @@ pub fn update_file(conn: &Connection, file: File) -> Result<bool, StorageError> 
 
     Ok(updated > 0)
 }
+
+// SELECT 컬럼 목록. row_to_file의 인덱스 순서와 맞아야 한다.
+const FILE_COLUMNS: &str = "
+    files.id,
+    files.folder_id,
+    files.name,
+    files.fsize,
+    files.hash,
+    files.modified_secs,
+    files.modified_nanos,
+    files.deleted,
+    files.version";
+
+const FILES_JOIN_FOLDERS: &str = "
+    FROM files
+    JOIN folders ON files.folder_id = folders.id";
 
 fn row_to_file(row: &rusqlite::Row<'_>) -> rusqlite::Result<File> {
     Ok(File {

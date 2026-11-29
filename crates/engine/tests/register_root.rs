@@ -26,18 +26,20 @@ fn 정규화된_루트_경로를_초기_스냅샷과_함께_등록하고_id를_�
             rfsync_engine::DeviceId::from_cert(b"test"),
         )?;
         let conn = rfsync_storage::open(&db_path)?;
-        let (saved_path, has_snapshot): (String, i64) = conn.query_row(
-            "SELECT local_path, has_snapshot FROM roots WHERE id = ?1",
+        let saved_path: String = conn.query_row(
+            "SELECT local_path FROM roots WHERE id = ?1",
             [root_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )?;
-        Ok((expected_path, saved_path, has_snapshot))
+        // 초기 스냅샷은 최소한 루트 폴더("")를 남긴다.
+        let folders = rfsync_storage::get_folders_by_root_id(&conn, root_id)?;
+        Ok((expected_path, saved_path, folders.len()))
     })();
 
     fs::remove_dir_all(test_dir)?;
-    let (expected_path, saved_path, has_snapshot) = result?;
+    let (expected_path, saved_path, folders) = result?;
     assert_eq!(Path::new(&saved_path), expected_path);
-    assert_eq!(has_snapshot, 1);
+    assert_eq!(folders, 1);
     Ok(())
 }
 

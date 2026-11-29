@@ -18,7 +18,9 @@ pub use folder::{
     Folder, delete_folder_by_id, get_folder_by_path, get_folders_by_root_id,
     get_folders_with_under_path, insert_folder,
 };
-pub use root::{Root, get_root, get_root_by_path, insert_root, list_roots, mark_root_has_snapshot};
+pub use root::{
+    Root, exists_root_by_share_id, get_root, get_root_by_path, insert_root, list_roots,
+};
 pub use sync_pending::{SyncPending, delete_sync_pending, put_sync_pending, take_sync_pending};
 
 pub use rusqlite::{Connection as DbConnection, Transaction, TransactionBehavior};

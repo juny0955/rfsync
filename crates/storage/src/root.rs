@@ -7,11 +7,7 @@ pub struct Root {
     pub id: i64,
     pub local_path: String,
     pub share_id: [u8; 16],
-    pub has_snapshot: bool,
 }
-
-// SELECT 컬럼 목록. row_to_root의 인덱스 순서와 맞아야 한다.
-const ROOT_COLUMNS: &str = "id, local_path, share_id, has_snapshot";
 
 // 임시: 루트가 하나뿐이라고 가정해 정렬을 보장하지 않는다. 공유 모델(share_id)을 넣을 때 다시 설계한다.
 pub fn list_roots(conn: &Connection) -> Result<Vec<Root>, StorageError> {
@@ -62,17 +58,27 @@ pub fn get_root_by_path(conn: &Connection, local_path: &str) -> Result<Option<Ro
     Ok(root)
 }
 
-pub fn mark_root_has_snapshot(conn: &Connection, root_id: i64) -> Result<bool, StorageError> {
-    let updated = conn.execute("UPDATE roots SET has_snapshot = 1 WHERE id = ?1", [root_id])?;
-    Ok(updated != 0)
+pub fn exists_root_by_share_id(
+    conn: &Connection,
+    share_id: [u8; 16],
+) -> Result<bool, StorageError> {
+    let exists = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM roots WHERE share_id = ?1)",
+        params![share_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+
+    Ok(exists)
 }
+
+// SELECT 컬럼 목록. row_to_root의 인덱스 순서와 맞아야 한다.
+const ROOT_COLUMNS: &str = "id, local_path, share_id";
 
 fn row_to_root(row: &rusqlite::Row<'_>) -> rusqlite::Result<Root> {
     Ok(Root {
         id: row.get(0)?,
         local_path: row.get(1)?,
         share_id: row.get(2)?,
-        has_snapshot: row.get(3)?,
     })
 }
 
