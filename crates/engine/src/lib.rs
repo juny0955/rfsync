@@ -1,3 +1,4 @@
+mod actions;
 mod config;
 pub mod error;
 #[cfg(unix)]

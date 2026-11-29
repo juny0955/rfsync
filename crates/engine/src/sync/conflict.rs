@@ -5,7 +5,7 @@ use rfsync_protocol::{DeviceId, Entry};
 
 /// 충돌에서 이긴 쪽.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Winner {
+pub(crate) enum Winner {
     Mine,
     Theirs,
 }
@@ -14,7 +14,7 @@ pub(super) enum Winner {
 ///
 /// 수정시각이 더 최신인 쪽이 이기고, 같으면 `DeviceId`가 큰 쪽이 이긴다. 두 장치가 각자 이 함수를
 /// 불러도(내 쪽과 상대 쪽이 뒤바뀐 채로) 같은 장치가 이기도록 입력에 대해 대칭이다.
-pub(super) fn decide_winner(
+pub(crate) fn decide_winner(
     mine: &Entry,
     theirs: &Entry,
     my_id: DeviceId,
@@ -34,7 +34,7 @@ pub(super) fn decide_winner(
 /// 폴더는 그대로 두고 파일 이름만 바꾼다.
 ///
 /// 같은 이름에 다른 내용이 이미 있으면 `attempt`를 1, 2, …로 올려 `-1`, `-2`를 장치 ID 뒤에 붙인 다른 이름을 쓴다.
-pub(super) fn conflict_path(
+pub(crate) fn conflict_path(
     path: &str,
     loser_modified_secs: i64,
     loser: DeviceId,

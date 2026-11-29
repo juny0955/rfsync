@@ -4,14 +4,10 @@ use rfsync_protocol::{DeviceId, Entry};
 use tracing::{debug, info, warn};
 
 use crate::{
+    actions::{LostConflict, delete_files, fetch_entries, lost_conflicts, resolve_conflicts},
     local::LocalRoot,
     peer::PeerHandle,
-    sync::{
-        compare::compare_index,
-        delete::delete_files,
-        fetch::fetch_entries,
-        resolve::{LostConflict, lost_conflicts, resolve_conflicts},
-    },
+    sync::compare::compare_index,
 };
 
 /// 상대의 목록(또는 변경 목록)을 내 목록과 비교해 정한 할 일.

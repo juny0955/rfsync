@@ -12,9 +12,10 @@ use tokio::sync::{
 use tracing::{info, warn};
 
 use crate::{
-    local::{LocalRoot, all_roots, load_index, merge_versions, spawn_watcher},
+    actions::{blocking, merge_versions, serve_file},
+    local::{LocalRoot, all_roots, load_index, spawn_watcher},
     peer::{FileOffer, PeerEvent, PeerHandle},
-    sync::{blocking, compare::changed_entries, plan::SyncPlan, serve::serve_file},
+    sync::{compare::changed_entries, plan::SyncPlan},
 };
 
 pub(super) struct RootState {

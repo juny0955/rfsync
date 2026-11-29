@@ -114,7 +114,7 @@ pub(super) fn changed_entries(before: &[Entry], after: &[Entry]) -> Vec<Entry> {
 }
 
 /// 응답 헤더의 크기와 해시가 상대가 보낸 목록의 항목과 같은가.
-pub(super) fn matches_entry(entry: &Entry, size: u64, hash: &[u8; 32]) -> bool {
+pub(crate) fn matches_entry(entry: &Entry, size: u64, hash: &[u8; 32]) -> bool {
     entry.size == size && entry.hash == *hash
 }
 
