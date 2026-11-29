@@ -35,7 +35,7 @@ pub enum ControlMessage {
 #[derive(Debug, Clone)]
 pub struct PeerHandle {
     conn: QuicConnection,
-    /// 세션의 제어 스트림 쓰기 작업으로 가는 통로. 보낼 항목을 여기에 넣으면 세션이 `IndexUpdate`로 보낸다.
+    /// 세션의 제어 스트림 쓰기 작업으로 가는 통로
     control_sender: Sender<ControlMessage>,
 }
 
@@ -127,13 +127,22 @@ pub(crate) struct TestPeer {
     pub handle: PeerHandle,
     pub control: tokio::sync::mpsc::Receiver<ControlMessage>,
     _endpoints: (rfsync_network::Endpoint, rfsync_network::Endpoint),
-    _accepted: QuicConnection,
+    /// 손잡이 반대편(상대 장치 쪽) 연결.
+    _remote: QuicConnection,
 }
 
 #[cfg(test)]
 impl TestPeer {
-    /// 루프백으로 QUIC 연결을 하나 맺고 그 위에 손잡이를 만든다.
+    /// 루프백으로 QUIC 연결을 하나 맺고 그 위에 손잡이를 만든다. 상대는 매번 새 장치다.
     pub(crate) async fn connect() -> Self {
+        let (cert, key) =
+            rfsync_network::generate_certificate(super::identity::SERVER_NAME).unwrap();
+        Self::connect_as(&cert, &key).await
+    }
+
+    /// `connect`와 같지만 상대 장치의 인증서를 테스트가 정한다. 같은 인증서로 두 번 맺으면
+    /// 같은 장치가 다시 연결한 것과 같다.
+    pub(crate) async fn connect_as(remote_cert: &[u8], remote_key: &[u8]) -> Self {
         use std::net::{Ipv4Addr, SocketAddr};
 
         use rfsync_network::{
@@ -144,30 +153,31 @@ impl TestPeer {
         use super::identity::SERVER_NAME;
 
         let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let (server_cert, server_key) = generate_certificate(SERVER_NAME).unwrap();
-        let (client_cert, client_key) = generate_certificate(SERVER_NAME).unwrap();
-        let server = bind_quic(
+        let (my_cert, my_key) = generate_certificate(SERVER_NAME).unwrap();
+        let me = bind_quic(
             loopback,
-            server_config(&server_cert, &server_key, &[&client_cert]).unwrap(),
+            server_config(&my_cert, &my_key, &[remote_cert]).unwrap(),
         )
         .unwrap();
-        let client = bind_quic(
+        let remote = bind_quic(
             loopback,
-            server_config(&client_cert, &client_key, &[&server_cert]).unwrap(),
+            server_config(remote_cert, remote_key, &[&my_cert]).unwrap(),
         )
         .unwrap();
-        let config = client_config(&client_cert, &client_key, &server_cert).unwrap();
+        let config = client_config(remote_cert, remote_key, &my_cert).unwrap();
         let (accepted, connected) = tokio::join!(
-            accept_quic(&server),
-            connect_quic(&client, server.local_addr().unwrap(), SERVER_NAME, config),
+            accept_quic(&me),
+            connect_quic(&remote, me.local_addr().unwrap(), SERVER_NAME, config),
         );
 
+        // 손잡이는 받아들인 쪽(나)의 연결 위에 만든다. `device_id`는 연결 반대편의 인증서로
+        // 계산하므로, 이렇게 해야 접속해 온 상대(주어진 인증서의 장치)가 된다.
         let (control_tx, control) = tokio::sync::mpsc::channel(8);
         Self {
-            handle: PeerHandle::new(connected.unwrap(), control_tx),
+            handle: PeerHandle::new(accepted.unwrap(), control_tx),
             control,
-            _endpoints: (server, client),
-            _accepted: accepted.unwrap(),
+            _endpoints: (me, remote),
+            _remote: connected.unwrap(),
         }
     }
 }

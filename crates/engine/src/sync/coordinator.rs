@@ -81,6 +81,17 @@ impl RootState {
             }
         }
     }
+
+    /// peer handle 추가
+    /// 중복 되는 경우 기존 핸들과 새로운 핸들 교체
+    pub fn add_peer(&mut self, peer: PeerHandle) {
+        if let Some(device_id) = peer.device_id() {
+            self.peers
+                .retain(|exists| exists.device_id() != Some(device_id));
+        }
+
+        self.peers.push(peer);
+    }
 }
 
 /// 세션 이벤트와 내 폴더의 변화를 받아 내 파일 목록을 상대와 맞추는 상태.
@@ -151,7 +162,7 @@ impl Coordinator {
 
     async fn on_index_received(&mut self, share_id: ShareId, index: Vec<Entry>, peer: PeerHandle) {
         let changed = if let Some(state) = self.roots.get_mut(&share_id) {
-            state.peers.push(peer.clone());
+            state.add_peer(peer.clone());
             state
                 .on_peer_entries(&self.db_path, self.me, &index, peer)
                 .await
@@ -185,7 +196,7 @@ impl Coordinator {
                 .await
                 .is_ok()
             {
-                state.peers.push(peer);
+                state.add_peer(peer);
             }
         } else {
             let _ = peer.send_response(share_id, None).await;
@@ -520,5 +531,60 @@ mod tests {
         coordinator.on_index_requested(share(), handle).await;
 
         assert!(coordinator.roots[&share()].peers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn 같은_장치가_다시_등록되면_새_손잡이로_바꾼다() {
+        let mut coordinator = coordinator_with(Vec::new());
+        let (cert, key) = rfsync_network::generate_certificate("rfsync").unwrap();
+        let mut old = crate::peer::TestPeer::connect_as(&cert, &key).await;
+        let mut new = crate::peer::TestPeer::connect_as(&cert, &key).await;
+        let state = coordinator.roots.get_mut(&share()).unwrap();
+
+        state.add_peer(old.handle.clone());
+        state.add_peer(new.handle.clone());
+
+        // 같은 장치는 하나만 남고, 알림은 나중에 등록한 연결로 간다.
+        assert_eq!(state.peers.len(), 1);
+        state.peers[0]
+            .send_update(share(), vec![entry("a.txt")])
+            .await
+            .unwrap();
+        assert!(matches!(
+            new.control.try_recv(),
+            Ok(ControlMessage::Update { .. })
+        ));
+        assert!(old.control.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn 다른_장치는_각각_등록한다() {
+        let mut coordinator = coordinator_with(Vec::new());
+        let first = crate::peer::TestPeer::connect().await;
+        let second = crate::peer::TestPeer::connect().await;
+        let state = coordinator.roots.get_mut(&share()).unwrap();
+
+        state.add_peer(first.handle.clone());
+        state.add_peer(second.handle.clone());
+
+        assert_eq!(state.peers.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn 이미_등록된_상대가_목록을_다시_요청해도_peers는_하나다() {
+        let mut coordinator = coordinator_with(vec![entry("a.txt")]);
+        let mut peer = crate::peer::TestPeer::connect().await;
+
+        coordinator
+            .on_index_requested(share(), peer.handle.clone())
+            .await;
+        coordinator
+            .on_index_requested(share(), peer.handle.clone())
+            .await;
+
+        assert_eq!(coordinator.roots[&share()].peers.len(), 1);
+        // 응답은 요청마다 보낸다.
+        assert!(peer.control.try_recv().is_ok());
+        assert!(peer.control.try_recv().is_ok());
     }
 }
