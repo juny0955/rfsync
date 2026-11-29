@@ -12,8 +12,8 @@ use tokio::sync::{
 use tracing::{info, warn};
 
 use crate::{
-    local::{LocalRoot, all_roots, merge_versions, spawn_watcher},
-    peer::{FileOffer, PeerEvent, PeerHandle, load_index},
+    local::{LocalRoot, all_roots, load_index, merge_versions, spawn_watcher},
+    peer::{FileOffer, PeerEvent, PeerHandle},
     sync::{blocking, compare::changed_entries, plan::SyncPlan, serve::serve_file},
 };
 

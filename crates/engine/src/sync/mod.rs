@@ -7,8 +7,8 @@ use tracing::warn;
 
 use crate::{
     error::EngineError,
-    local::{all_roots, spawn_watcher},
-    peer::{self, Identity, load_index},
+    local::{all_roots, load_index, spawn_watcher},
+    peer::{self, Identity},
     sync::coordinator::{Coordinator, Inbox, RootState, indexes_by_share},
 };
 
