@@ -18,7 +18,10 @@ use super::{
     handshake::{PeerHandshake, exchange},
     *,
 };
-use crate::peer::{FileOffer, PeerHandle, identity::SERVER_NAME, load_index};
+use crate::{
+    local::load_index,
+    peer::{FileOffer, PeerHandle, identity::SERVER_NAME},
+};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 

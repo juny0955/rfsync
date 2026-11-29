@@ -8,16 +8,16 @@ use rfsync_protocol::{DeviceId, ShareId};
 use rfsync_storage::{DbConnection, Root, error::StorageError};
 
 use self::{
+    apply::{apply_diff, remove_path, sync_directory, sync_file},
     diff::calc_diff,
-    sync::{apply_diff, remove_path, sync_directory, sync_file},
 };
 use crate::error::EngineError;
 
 use self::entry::{portable_path, to_local_storage_file};
 
+mod apply;
 mod diff;
 mod entry;
-mod sync;
 mod version;
 
 /// 쓰기 트랜잭션을 시작한다. 처음부터 쓰기 잠금을 잡아, 읽고 나서 쓰려는 사이에 다른 연결(받는 쪽의

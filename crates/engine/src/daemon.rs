@@ -1,4 +1,4 @@
-//! `local`과 `peer`를 잇는 coordinator.
+//! 데몬 조립: IPC, 감시자, coordinator, 세션을 띄워 서로 잇는다. 엔진의 가장 위 층이다.
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -6,20 +6,11 @@ use tokio::sync::{mpsc, watch};
 use tracing::warn;
 
 use crate::{
+    coordinator::{Coordinator, Inbox, RootState, indexes_by_share},
     error::EngineError,
-    local::{all_roots, spawn_watcher},
-    peer::{self, Identity, load_index},
-    sync::coordinator::{Coordinator, Inbox, RootState, indexes_by_share},
+    local::{all_roots, load_index, spawn_watcher},
+    peer::{self, Identity},
 };
-
-mod compare;
-mod conflict;
-mod coordinator;
-mod delete;
-mod fetch;
-mod plan;
-mod resolve;
-mod serve;
 
 /// 데몬 본체. 내 파일 목록을 읽고, 세션이 보내는 이벤트를 처리하는 coordinator를 띄운 뒤 세션을 실행한다.
 pub async fn run(
@@ -96,16 +87,4 @@ pub async fn run(
     // 종료 중에는 남은 이벤트를 기다리지 않는다. 세션이 끝난 뒤에도 연결 작업이 송신구를 쥐고 있을 수 있다.
     coordinator.abort();
     result
-}
-
-/// 파일을 읽거나 DB를 여는 블로킹 작업을 전용 스레드에서 돌린다.
-/// 작업이 패닉 등으로 끝나지 못한 경우도 작업의 오류와 같은 `EngineError`로 돌려준다.
-async fn blocking<T, F>(work: F) -> Result<T, EngineError>
-where
-    F: FnOnce() -> Result<T, EngineError> + Send + 'static,
-    T: Send + 'static,
-{
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(std::io::Error::other)?
 }
