@@ -126,6 +126,7 @@ impl Coordinator {
                     match event {
                         PeerEvent::IndexReceived { share, index, peer } => self.on_index_received(share, index, peer).await,
                         PeerEvent::IndexUpdated { share, entries, peer } => self.on_index_updated(share, entries, peer).await,
+                        PeerEvent::IndexRequested { share, peer } => self.on_index_requested(share, peer).await,
                         PeerEvent::FileRequested { share, path, reply } => self.on_file_requested(share, path, reply).await,
                     }
                 }
@@ -175,6 +176,20 @@ impl Coordinator {
         if changed {
             self.publish_index();
         }
+    }
+
+    async fn on_index_requested(&mut self, share_id: ShareId, peer: PeerHandle) {
+        if let Some(state) = self.roots.get_mut(&share_id) {
+            if peer
+                .send_response(share_id, Some(state.index.clone()))
+                .await
+                .is_ok()
+            {
+                state.peers.push(peer);
+            }
+        } else {
+            let _ = peer.send_response(share_id, None).await;
+        };
     }
 
     async fn on_file_requested(
@@ -308,11 +323,11 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::peer::FileOffer;
+    use crate::peer::{ControlMessage, FileOffer};
 
     /// 테스트에서 등록하는 루트의 share.
     fn share() -> ShareId {
-        ShareId::from([1; 16])
+        ShareId::from_bytes([1; 16])
     }
 
     /// `root`가 있으면 `share()`의 루트로 등록한 coordinator를 띄우고, `requested`의 파일 하나를 요청해 답을 받아 온다.
@@ -401,12 +416,109 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("a.txt"), "x").unwrap();
 
-        let other = ShareId::from([2; 16]);
+        let other = ShareId::from_bytes([2; 16]);
 
         assert!(
             request(Some(root.path().to_owned()), other, "a.txt")
                 .await
                 .is_none()
         );
+    }
+
+    /// `share()`의 루트를 `index` 목록으로 가진, 띄우지 않은 coordinator.
+    fn coordinator_with(index: Vec<Entry>) -> Coordinator {
+        let (local_signal, _) = mpsc::unbounded_channel();
+        let (index_tx, _) = watch::channel(Arc::new(HashMap::new()));
+        let root = LocalRoot {
+            id: 1,
+            path: PathBuf::new(),
+            share_id: share(),
+        };
+        Coordinator::new(
+            DeviceId::from_cert(b"test"),
+            HashMap::from([(share(), RootState::new(root, index))]),
+            PathBuf::new(),
+            index_tx,
+            local_signal,
+        )
+    }
+
+    fn entry(path: &str) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            size: 1,
+            hash: [9; 32],
+            modified_secs: 1,
+            modified_nanos: 0,
+            deleted: false,
+            version: rfsync_protocol::VersionVector::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn 아는_share의_목록_요청에는_목록을_보내고_요청한_상대를_peers에_넣는다() {
+        let mut coordinator = coordinator_with(vec![entry("a.txt")]);
+        let mut peer = crate::peer::TestPeer::connect().await;
+
+        coordinator
+            .on_index_requested(share(), peer.handle.clone())
+            .await;
+
+        let sent = peer.control.try_recv().unwrap();
+        assert!(matches!(
+            sent,
+            ControlMessage::Response { share: s, entries: Some(entries) }
+                if s == share() && entries == vec![entry("a.txt")]
+        ));
+        assert_eq!(coordinator.roots[&share()].peers.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn 비어_있는_share의_목록_요청에는_빈_목록을_보낸다() {
+        let mut coordinator = coordinator_with(Vec::new());
+        let mut peer = crate::peer::TestPeer::connect().await;
+
+        coordinator
+            .on_index_requested(share(), peer.handle.clone())
+            .await;
+
+        // 모르는 share(`None`)와 구분되어야 요청한 쪽이 이 상대를 peers에 넣는다.
+        let sent = peer.control.try_recv().unwrap();
+        assert!(matches!(
+            sent,
+            ControlMessage::Response { entries: Some(entries), .. } if entries.is_empty()
+        ));
+        assert_eq!(coordinator.roots[&share()].peers.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn 모르는_share의_목록_요청에는_none으로_답하고_peers는_그대로다() {
+        let mut coordinator = coordinator_with(vec![entry("a.txt")]);
+        let mut peer = crate::peer::TestPeer::connect().await;
+        let other = ShareId::from_bytes([2; 16]);
+
+        coordinator
+            .on_index_requested(other, peer.handle.clone())
+            .await;
+
+        let sent = peer.control.try_recv().unwrap();
+        assert!(matches!(
+            sent,
+            ControlMessage::Response { share: s, entries: None } if s == other
+        ));
+        assert!(coordinator.roots[&share()].peers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn 응답을_보내지_못한_상대는_peers에_넣지_않는다() {
+        let mut coordinator = coordinator_with(vec![entry("a.txt")]);
+        let peer = crate::peer::TestPeer::connect().await;
+        let handle = peer.handle.clone();
+        // 제어 스트림 쓰기 쪽이 사라진 상태: 연결이 끝난 세션과 같다.
+        drop(peer);
+
+        coordinator.on_index_requested(share(), handle).await;
+
+        assert!(coordinator.roots[&share()].peers.is_empty());
     }
 }

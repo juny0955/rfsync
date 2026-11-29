@@ -10,7 +10,8 @@ pub fn register_root(root: &Path, db_path: &Path, me: DeviceId) -> Result<i64, E
     add_root(root, db_path, me, ShareId::generate(), false)
 }
 
-pub fn join_root(
+/// 폴더를 동기화 폴더로 추가한다
+pub fn join_share_root(
     root: &Path,
     db_path: &Path,
     me: DeviceId,
@@ -64,7 +65,7 @@ pub(crate) fn all_roots(db_path: &Path) -> Result<Vec<LocalRoot>, EngineError> {
         .map(|root| LocalRoot {
             id: root.id,
             path: PathBuf::from(&root.local_path),
-            share_id: ShareId::from(root.share_id),
+            share_id: ShareId::from_bytes(root.share_id),
         })
         .collect())
 }

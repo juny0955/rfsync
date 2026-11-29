@@ -35,7 +35,7 @@ fn local_root(root: &TempDir) -> LocalRoot {
     LocalRoot {
         id: 1,
         path: root.path().to_path_buf(),
-        share_id: rfsync_protocol::ShareId::from([0u8; 16]),
+        share_id: rfsync_protocol::ShareId::from_bytes([0u8; 16]),
     }
 }
 

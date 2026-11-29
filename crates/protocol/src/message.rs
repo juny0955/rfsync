@@ -21,6 +21,7 @@ pub struct Entry {
     pub version: VersionVector,
 }
 
+/// 변형은 순서 번호로 직렬화되므로 새 변형은 항상 맨 뒤에 추가한다.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub enum Message {
     Hello {
@@ -43,10 +44,21 @@ pub enum Message {
     /// 요청한 파일이 없다. 뒤에 이어지는 내용은 없다.
     FileNotFound,
     /// 연결된 뒤에 바뀐 항목만 보낸다. `Index`와 달리 전체 목록이 아니다.
-    /// 변형은 순서 번호로 직렬화되므로 새 변형은 항상 맨 뒤에 추가한다.
     IndexUpdate {
         share: ShareId,
         entries: Vec<Entry>,
+    },
+
+    /// 인덱스 목록 요청
+    IndexRequest {
+        share: ShareId,
+    },
+    /// 인덱스 목록 응답
+    IndexResponse {
+        share: ShareId,
+        /// None - 해당 share 가지고 있지않음
+        /// Some(empty) - 비어있음
+        entries: Option<Vec<Entry>>,
     },
 }
 
@@ -63,7 +75,7 @@ mod tests {
     use super::*;
 
     fn share() -> ShareId {
-        ShareId::from([1u8; 16])
+        ShareId::from_bytes([1u8; 16])
     }
 
     #[test]
@@ -196,6 +208,36 @@ mod tests {
             .unwrap(),
             [1, 0]
         );
+    }
+
+    #[test]
+    fn index_요청과_응답을_바이트로_바꿨다_되돌리면_같다() {
+        let request = Message::IndexRequest { share: share() };
+        let found = Message::IndexResponse {
+            share: share(),
+            entries: Some(vec![Entry {
+                path: "a.txt".to_string(),
+                size: 1,
+                hash: [1u8; 32],
+                modified_secs: 1,
+                modified_nanos: 0,
+                deleted: false,
+                version: VersionVector::default(),
+            }]),
+        };
+        // share를 갖고 있지만 비어 있는 경우와 share를 모르는 경우는 다르게 되돌아와야 한다.
+        let empty = Message::IndexResponse {
+            share: share(),
+            entries: Some(Vec::new()),
+        };
+        let unknown = Message::IndexResponse {
+            share: share(),
+            entries: None,
+        };
+
+        for msg in [request, found, empty, unknown] {
+            assert_eq!(decode(&encode(&msg).unwrap()).unwrap(), msg);
+        }
     }
 
     #[test]

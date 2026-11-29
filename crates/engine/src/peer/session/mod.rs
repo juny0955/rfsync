@@ -26,7 +26,7 @@ use self::{backoff::Backoff, handshake::handshake};
 use super::identity::{Identity, SERVER_NAME};
 use crate::{
     error::EngineError,
-    peer::{PeerEvent, PeerHandle},
+    peer::{PeerEvent, PeerHandle, handle::ControlMessage},
 };
 
 mod backoff;
@@ -210,8 +210,9 @@ async fn hold_connection(
     // 핸드셰이크 뒤에도 제어 스트림을 닫지 않고 연결이 끝날 때까지 쓴다. 작업은 JoinSet이 버려질 때 함께 끝난다.
     let mut tasks = JoinSet::new();
     // 이 송신구를 연결이 끝날 때까지 쥐고 있어, 손잡이를 모두 버려도 쓰기 작업이 끝나 스트림이 닫히지 않는다.
-    let (updates, updates_rx) = mpsc::channel(32);
+    let (control_tx, control_rx) = mpsc::channel(32);
 
+    let shares_set = shares.keys().copied().collect::<HashSet<_>>();
     match handshake(&conn, role, Arc::unwrap_or_clone(shares)).await {
         Ok((stream, peer)) => {
             if peer.version != PROTOCOL_VERSION {
@@ -222,7 +223,7 @@ async fn hold_connection(
             }
             info!("상대 share 목록 {}개를 받았습니다", peer.shares.len());
 
-            let handle = PeerHandle::new(conn.clone(), updates.clone());
+            let handle = PeerHandle::new(conn.clone(), control_tx.clone());
             for (peer_share_id, peer_index) in peer.shares {
                 if events
                     .send(PeerEvent::IndexReceived {
@@ -238,11 +239,12 @@ async fn hold_connection(
                 }
             }
 
+            tasks.spawn(watch_new_share(index.clone(), handle.clone(), shares_set));
             // 핸드셰이크가 끝난 연결에서만 상대의 파일 요청을 받는다.
             tasks.spawn(serve_requests(conn.clone(), events.clone()));
             // 읽기와 쓰기를 따로 돌린다. 프레임 읽기는 select!로 중간에 끊으면 안 되기 때문이다.
-            tasks.spawn(read_updates(stream.recv, handle, events.clone()));
-            tasks.spawn(write_updates(stream.send, updates_rx));
+            tasks.spawn(read_control(stream.recv, handle, events.clone()));
+            tasks.spawn(write_control(stream.send, control_rx));
         }
         Err(e) => warn!("핸드셰이크 실패: {e}"),
     }
@@ -250,11 +252,11 @@ async fn hold_connection(
     let reason = conn.closed().await;
     info!("연결 종료: {reason}");
     tasks.shutdown().await;
-    drop(updates);
+    drop(control_tx);
 }
 
 /// 상대가 제어 스트림으로 보내는 `IndexUpdate`를 연결이 끝날 때까지 coordinator에게 전달한다.
-async fn read_updates(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender<PeerEvent>) {
+async fn read_control(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender<PeerEvent>) {
     loop {
         match read_frame(&mut recv).await {
             Ok(Message::IndexUpdate { share, entries }) => {
@@ -271,6 +273,37 @@ async fn read_updates(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender
                     return;
                 }
             }
+            Ok(Message::IndexRequest { share }) => {
+                if events
+                    .send(PeerEvent::IndexRequested {
+                        share,
+                        peer: peer.clone(),
+                    })
+                    .await
+                    .is_err()
+                {
+                    warn!("coordinator가 닫혀있어 인덱스 요청을 받지 못하였습니다");
+                    return;
+                }
+            }
+            Ok(Message::IndexResponse { share, entries }) => {
+                if let Some(index) = entries {
+                    if events
+                        .send(PeerEvent::IndexReceived {
+                            share,
+                            index,
+                            peer: peer.clone(),
+                        })
+                        .await
+                        .is_err()
+                    {
+                        warn!("coordinator가 닫혀있어 인덱스 응답을 받지 못하였습니다");
+                        return;
+                    }
+                } else {
+                    debug!("상대방에게 존재하지않는 share 입니다: {share}");
+                }
+            }
             Ok(_) => {
                 warn!("제어 스트림에 예상하지 못한 메시지가 왔습니다");
                 return;
@@ -285,11 +318,31 @@ async fn read_updates(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender
 }
 
 /// 손잡이로 들어온 변경 항목을 제어 스트림으로 상대에게 보낸다.
-async fn write_updates(mut send: QuicSendStream, mut updates: Receiver<(ShareId, Vec<Entry>)>) {
-    while let Some((share, entries)) = updates.recv().await {
-        if let Err(e) = write_frame(&mut send, &Message::IndexUpdate { share, entries }).await {
-            warn!("변경 목록을 보내지 못했습니다: {e}");
-            return;
+async fn write_control(mut send: QuicSendStream, mut updates: Receiver<ControlMessage>) {
+    while let Some(event) = updates.recv().await {
+        match event {
+            ControlMessage::Update { share, entries } => {
+                if let Err(e) =
+                    write_frame(&mut send, &Message::IndexUpdate { share, entries }).await
+                {
+                    warn!("변경 목록을 보내지 못했습니다: {e}");
+                    return;
+                }
+            }
+            ControlMessage::Request { share } => {
+                if let Err(e) = write_frame(&mut send, &Message::IndexRequest { share }).await {
+                    warn!("파일 목록을 요청하지 못했습니다: {e}");
+                    return;
+                }
+            }
+            ControlMessage::Response { share, entries } => {
+                if let Err(e) =
+                    write_frame(&mut send, &Message::IndexResponse { share, entries }).await
+                {
+                    warn!("파일 목록을 응답하지 못했습니다: {e}");
+                    return;
+                }
+            }
         }
     }
 }
@@ -354,6 +407,37 @@ async fn serve_file_stream(
     }
     let _ = send.finish();
     Ok(())
+}
+
+async fn watch_new_share(
+    mut index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    peer: PeerHandle,
+    mut share_set: HashSet<ShareId>,
+) {
+    loop {
+        match index.changed().await {
+            Ok(()) => {
+                let new_shares = {
+                    index
+                        .borrow()
+                        .keys()
+                        .copied()
+                        .filter(|share_id| !share_set.contains(share_id))
+                        .collect::<Vec<_>>()
+                };
+
+                for new in new_shares {
+                    if let Err(e) = peer.send_request(new).await {
+                        debug!("연결이 끊겼습니다: {e}");
+                        return;
+                    }
+
+                    share_set.insert(new);
+                }
+            }
+            Err(_) => return,
+        }
+    }
 }
 
 #[cfg(test)]

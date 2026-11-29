@@ -23,7 +23,7 @@ async fn 교환하면_양쪽이_상대의_index를_받는다() {
     let a_shares = HashMap::from([(share(), vec![entry("a-only.txt")])]);
     let b_shares = HashMap::from([
         (share(), vec![entry("b-only.txt"), entry("sub/b.txt")]),
-        (ShareId::from([8; 16]), vec![entry("other.txt")]),
+        (ShareId::from_bytes([8; 16]), vec![entry("other.txt")]),
     ]);
 
     let (a_got, b_got) = tokio::try_join!(

@@ -14,6 +14,20 @@ pub struct FileDownload {
     pub reader: QuicRecvStream,
 }
 
+/// 제어 스트림에서 주고받는 메세지
+#[derive(Debug)]
+pub enum ControlMessage {
+    /// 인덱스 변경 알림
+    Update { share: ShareId, entries: Vec<Entry> },
+    /// 인덱스 목록 요청
+    Request { share: ShareId },
+    /// 인덱스 목록 응답
+    Response {
+        share: ShareId,
+        entries: Option<Vec<Entry>>,
+    },
+}
+
 /// 상대와 맺은 연결을 가리키는 손잡이. 복제해서 다른 작업에 넘길 수 있다.
 ///
 /// 파일을 받으려면 coordinator가 이 손잡이로 요청을 보낸다. 세션은 요청을 보내고 응답 헤더를 읽는
@@ -22,12 +36,15 @@ pub struct FileDownload {
 pub struct PeerHandle {
     conn: QuicConnection,
     /// 세션의 제어 스트림 쓰기 작업으로 가는 통로. 보낼 항목을 여기에 넣으면 세션이 `IndexUpdate`로 보낸다.
-    updates: Sender<(ShareId, Vec<Entry>)>,
+    control_sender: Sender<ControlMessage>,
 }
 
 impl PeerHandle {
-    pub(super) fn new(conn: QuicConnection, updates: Sender<(ShareId, Vec<Entry>)>) -> Self {
-        Self { conn, updates }
+    pub(super) fn new(conn: QuicConnection, control_sender: Sender<ControlMessage>) -> Self {
+        Self {
+            conn,
+            control_sender,
+        }
     }
 
     /// 연결된 상대의 장치 ID. 상대의 인증서에서 계산하므로 상대가 나를 부르는 ID와 같다.
@@ -42,8 +59,28 @@ impl PeerHandle {
         share: ShareId,
         entries: Vec<Entry>,
     ) -> Result<(), EngineError> {
-        self.updates
-            .send((share, entries))
+        self.control_sender
+            .send(ControlMessage::Update { share, entries })
+            .await
+            .map_err(|_| EngineError::PeerDisconnected)
+    }
+
+    /// 상대에게 파일 목록을 요청한다
+    pub async fn send_request(&self, share: ShareId) -> Result<(), EngineError> {
+        self.control_sender
+            .send(ControlMessage::Request { share })
+            .await
+            .map_err(|_| EngineError::PeerDisconnected)
+    }
+
+    /// 상대에게 파일 목록을 응답한다
+    pub async fn send_response(
+        &self,
+        share: ShareId,
+        entries: Option<Vec<Entry>>,
+    ) -> Result<(), EngineError> {
+        self.control_sender
+            .send(ControlMessage::Response { share, entries })
             .await
             .map_err(|_| EngineError::PeerDisconnected)
     }
@@ -79,6 +116,58 @@ impl PeerHandle {
             _ => Err(EngineError::UnexpectedMessage(
                 "FileFound 또는 FileNotFound",
             )),
+        }
+    }
+}
+
+/// 테스트에서 쓰는, 실제 연결 위의 손잡이. 손잡이가 제어 스트림에 쓰려던 항목을 `control`로 받아 본다.
+/// 연결을 유지하려면 이 값을 테스트가 끝날 때까지 쥐고 있어야 한다.
+#[cfg(test)]
+pub(crate) struct TestPeer {
+    pub handle: PeerHandle,
+    pub control: tokio::sync::mpsc::Receiver<ControlMessage>,
+    _endpoints: (rfsync_network::Endpoint, rfsync_network::Endpoint),
+    _accepted: QuicConnection,
+}
+
+#[cfg(test)]
+impl TestPeer {
+    /// 루프백으로 QUIC 연결을 하나 맺고 그 위에 손잡이를 만든다.
+    pub(crate) async fn connect() -> Self {
+        use std::net::{Ipv4Addr, SocketAddr};
+
+        use rfsync_network::{
+            accept_quic, bind_quic, client_config, connect_quic, generate_certificate,
+            server_config,
+        };
+
+        use super::identity::SERVER_NAME;
+
+        let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let (server_cert, server_key) = generate_certificate(SERVER_NAME).unwrap();
+        let (client_cert, client_key) = generate_certificate(SERVER_NAME).unwrap();
+        let server = bind_quic(
+            loopback,
+            server_config(&server_cert, &server_key, &[&client_cert]).unwrap(),
+        )
+        .unwrap();
+        let client = bind_quic(
+            loopback,
+            server_config(&client_cert, &client_key, &[&server_cert]).unwrap(),
+        )
+        .unwrap();
+        let config = client_config(&client_cert, &client_key, &server_cert).unwrap();
+        let (accepted, connected) = tokio::join!(
+            accept_quic(&server),
+            connect_quic(&client, server.local_addr().unwrap(), SERVER_NAME, config),
+        );
+
+        let (control_tx, control) = tokio::sync::mpsc::channel(8);
+        Self {
+            handle: PeerHandle::new(connected.unwrap(), control_tx),
+            control,
+            _endpoints: (server, client),
+            _accepted: accepted.unwrap(),
         }
     }
 }

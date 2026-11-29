@@ -118,6 +118,78 @@ async fn add_root를_마치면_데몬에_알린다() {
     assert!(root_added.try_recv().is_ok());
 }
 
+#[tokio::test]
+async fn join_root는_받은_share_id로_빈_폴더를_등록하고_데몬에_알린다() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let path = socket_in(&dir);
+    let db = dir.path().join("test.db");
+    let (ctx, mut root_added, _) = context(db.clone());
+    let _server = start(&path, ctx).unwrap();
+
+    let response = ask(
+        &path,
+        &Request::JoinRoot {
+            share_id: [3; 16],
+            path: root.path().to_path_buf(),
+        },
+    )
+    .await;
+
+    assert_eq!(response, Response::Ok);
+    assert!(root_added.try_recv().is_ok());
+    let conn = rfsync_storage::open(&db).unwrap();
+    let roots = rfsync_storage::list_roots(&conn).unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].share_id, [3; 16]);
+}
+
+#[tokio::test]
+async fn join_root는_비어_있지_않은_폴더면_error로_답하고_알리지_않는다() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("a.txt"), "hello").unwrap();
+    let path = socket_in(&dir);
+    let db = dir.path().join("test.db");
+    let (ctx, mut root_added, _) = context(db.clone());
+    let _server = start(&path, ctx).unwrap();
+
+    let response = ask(
+        &path,
+        &Request::JoinRoot {
+            share_id: [3; 16],
+            path: root.path().to_path_buf(),
+        },
+    )
+    .await;
+
+    assert!(matches!(response, Response::Error(_)));
+    assert!(root_added.try_recv().is_err());
+    let conn = rfsync_storage::open(&db).unwrap();
+    assert!(rfsync_storage::list_roots(&conn).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn join_root는_상대_경로를_거부한다() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = socket_in(&dir);
+    let db = dir.path().join("test.db");
+    let _server = start(&path, context(db.clone()).0).unwrap();
+
+    let response = ask(
+        &path,
+        &Request::JoinRoot {
+            share_id: [3; 16],
+            path: "relative".into(),
+        },
+    )
+    .await;
+
+    assert!(matches!(response, Response::Error(_)));
+    let conn = rfsync_storage::open(&db).unwrap();
+    assert!(rfsync_storage::list_roots(&conn).unwrap().is_empty());
+}
+
 /// 포트 하나를 골라 상대가 페어링 접속을 기다리는 쪽(listen)과 거는 쪽(connect)의 서버를 만든다.
 fn pair_servers(
     dir: &tempfile::TempDir,

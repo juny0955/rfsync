@@ -1,7 +1,7 @@
 use std::{error::Error, net::SocketAddr, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use rfsync_engine::{db_path, socket_path};
+use rfsync_engine::{ShareId, db_path, socket_path};
 use rfsync_ipc::{
     Request,
     Response::{self},
@@ -32,6 +32,8 @@ enum Command {
     },
     /// 내 장치에 등록된 루트 목록 출력
     Roots,
+    /// 동기화 진행
+    JoinRoot { share_id: ShareId, path: PathBuf },
 }
 
 impl Command {
@@ -48,6 +50,12 @@ impl Command {
             Command::PairListen => Request::PairListen,
             Command::PairConnect { addr, code } => Request::PairConnect { addr, code },
             Command::Roots => Request::Roots,
+            Command::JoinRoot { share_id, path } => Request::JoinRoot {
+                share_id: share_id.as_bytes(),
+                path: path
+                    .canonicalize()
+                    .map_err(|e| format!("{}: {e}", path.display()))?,
+            },
         };
 
         Ok(request)
@@ -71,6 +79,7 @@ fn main() -> ExitCode {
     let success = match &request {
         Request::AddRoot { .. } => Some("root 등록 및 초기 스냅샷 생성 완료"),
         Request::PairListen | Request::PairConnect { .. } => Some("페어링 성공"),
+        Request::JoinRoot { .. } => Some("동기화 폴더 지정 성공"),
         Request::Ping | Request::Roots => None,
     };
 

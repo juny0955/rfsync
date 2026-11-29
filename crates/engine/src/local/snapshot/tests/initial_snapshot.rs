@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rfsync_protocol::ShareId;
 
-use crate::{error::EngineError, local::root::join_root, register_root};
+use crate::{error::EngineError, local::root::join_share_root, register_root};
 
 fn test_dir() -> Result<PathBuf, Box<dyn Error>> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
@@ -81,7 +81,7 @@ fn 빈_폴더로_참여하면_받은_share_id로_루트를_등록한다() -> Res
     fs::create_dir(&root)?;
     let share_id = ShareId::generate();
 
-    let root_id = join_root(
+    let root_id = join_share_root(
         &root,
         &db_path,
         crate::DeviceId::from_cert(b"test"),
@@ -90,7 +90,7 @@ fn 빈_폴더로_참여하면_받은_share_id로_루트를_등록한다() -> Res
 
     let conn = rfsync_storage::open(&db_path)?;
     let saved = rfsync_storage::get_root(&conn, root_id)?.ok_or("missing root")?;
-    assert_eq!(ShareId::from(saved.share_id), share_id);
+    assert_eq!(ShareId::from_bytes(saved.share_id), share_id);
     assert!(rfsync_storage::get_files_by_root_id(&conn, root_id)?.is_empty());
     drop(conn);
     fs::remove_dir_all(dir)?;
@@ -105,7 +105,7 @@ fn 비어있지_않은_폴더로는_참여할_수_없다() -> Result<(), Box<dyn
     fs::create_dir(&root)?;
     fs::write(root.join("existing"), b"data")?;
 
-    let result = join_root(
+    let result = join_share_root(
         &root,
         &db_path,
         crate::DeviceId::from_cert(b"test"),
@@ -133,13 +133,13 @@ fn 이미_있는_share_id로는_참여할_수_없다() -> Result<(), Box<dyn Err
     let me = crate::DeviceId::from_cert(b"test");
     let first_id = register_root(&first, &db_path, me)?;
     let conn = rfsync_storage::open(&db_path)?;
-    let share_id = ShareId::from(
+    let share_id = ShareId::from_bytes(
         rfsync_storage::get_root(&conn, first_id)?
             .ok_or("missing root")?
             .share_id,
     );
 
-    let result = join_root(&second, &db_path, me, share_id);
+    let result = join_share_root(&second, &db_path, me, share_id);
 
     assert!(matches!(result, Err(EngineError::RootAlreadyExists(id)) if id == share_id));
     assert_eq!(rfsync_storage::list_roots(&conn)?.len(), 1);

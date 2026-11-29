@@ -1,5 +1,5 @@
 //! 두 노드가 실제 QUIC 연결로 파일 목록을 교환하고 파일을 주고받는 것을 확인하는 e2e 테스트.
-//! 데몬이 쓰는 공개 API(`register_root`, `run`)만 사용한다.
+//! 데몬이 쓰는 공개 API(`register_root`, `run`)와, 이미 공유 중인 상태를 만들기 위한 DB 조작만 사용한다.
 
 use std::{
     collections::BTreeMap,
@@ -67,6 +67,17 @@ impl Node {
             identity: Identity { cert, key },
             port: free_port(),
         })
+    }
+
+    /// 이 노드의 루트를 `other`와 같은 share로 만든다. 두 장치가 이미 같은 폴더를 공유해 온 상태를 흉내 낸다.
+    /// `join_root`는 빈 폴더만 받으므로, 양쪽에 파일이 있는 상태는 DB의 share id를 직접 맞춰 만든다.
+    fn share_with(&self, other: &Node) -> Result<(), Box<dyn Error>> {
+        let other_conn = rfsync_storage::open(&other.db_path)?;
+        let share_id = rfsync_storage::list_roots(&other_conn)?.remove(0).share_id;
+
+        let conn = rfsync_storage::open(&self.db_path)?;
+        conn.execute("UPDATE roots SET share_id = ?1", [share_id])?;
+        Ok(())
     }
 
     /// DB에 저장된 파일의 version. 이름이 같은 파일은 없다고 가정한다. 감시가 아직 반영하지 않았으면 `None`이다.
@@ -195,6 +206,7 @@ async fn 각_노드는_없는_파일을_상대에게서_받는다() -> Result<()
     let b_files: [(&str, &[u8]); 1] = [("b-only.txt", b"only on b")];
     let a = Node::new(&a_files)?;
     let b = Node::new(&b_files)?;
+    b.share_with(&a)?;
     pair(&b, &a)?; // b가 a로 접속한다
 
     let all: Vec<(&str, &[u8])> = a_files.iter().chain(b_files.iter()).copied().collect();
@@ -238,6 +250,7 @@ async fn 각_노드는_없는_파일을_상대에게서_받는다() -> Result<()
 async fn 연결_후_만든_파일은_상대_노드에_전달된다() -> Result<(), Box<dyn Error>> {
     let a = Node::new(&[("first.txt", b"first")])?;
     let b = Node::new(&[])?;
+    b.share_with(&a)?;
     pair(&b, &a)?;
 
     with_nodes(&a, &b, || async {
@@ -272,6 +285,7 @@ async fn 양쪽의_내용이_다른_파일은_두_내용을_모두_보존한다(
     // b의 x.txt가 더 늦게 만들어져 수정시각이 최신이다.
     sleep(Duration::from_millis(50)).await;
     let b = Node::new(&[("x.txt", b"B-version")])?;
+    b.share_with(&a)?;
     pair(&b, &a)?;
 
     with_nodes(&a, &b, || async {
@@ -318,6 +332,7 @@ async fn 두_노드가_이미_같은_파일을_가졌으면_아무것도_전송�
     let files: [(&str, &[u8]); 2] = [("a.txt", b"hello"), ("sub/b.txt", b"world")];
     let a = Node::new(&files)?;
     let b = Node::new(&files)?;
+    b.share_with(&a)?;
     pair(&b, &a)?;
 
     with_nodes(&a, &b, || async {
@@ -337,6 +352,7 @@ async fn 연결_중_삭제한_파일은_상대_노드에서도_삭제된다() ->
     let shared: [(&str, &[u8]); 2] = [("keep.txt", b"keep"), ("doomed.txt", b"doomed")];
     let a = Node::new(&shared)?;
     let b = Node::new(&shared)?;
+    b.share_with(&a)?;
     pair(&b, &a)?;
 
     with_nodes(&a, &b, || async {
@@ -397,6 +413,7 @@ async fn 연결_중_수정한_파일은_상대_노드를_덮어쓴다() -> Resul
     let shared: [(&str, &[u8]); 1] = [("note.txt", b"original")];
     let a = Node::new(&shared)?;
     let b = Node::new(&shared)?;
+    b.share_with(&a)?;
     pair(&b, &a)?;
 
     with_nodes(&a, &b, || async {
@@ -438,6 +455,7 @@ async fn 상대_노드에서_수정한_파일은_삭제되어도_살아남는다
     let shared: [(&str, &[u8]); 1] = [("note.txt", b"original")];
     let a = Node::new(&shared)?;
     let b = Node::new(&shared)?;
+    b.share_with(&a)?;
     // 연결되기 전에 b가 파일을 고친다. 데몬이 켜지면 b의 감시가 이 변경을 DB에 반영한다.
     fs::write(b.root.join("note.txt"), b"edited on b")?;
     // 연결되기 전에 a가 파일을 지운다.

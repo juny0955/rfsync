@@ -19,6 +19,8 @@ pub enum Request {
     PairConnect { addr: SocketAddr, code: String },
     /// 내 장치에 등록된 roots 목록
     Roots,
+    /// 다른 장치와 동기화 진행
+    JoinRoot { share_id: [u8; 16], path: PathBuf },
 }
 
 /// 데몬이 CLI에 보내는 응답. 요청 하나에 하나 이상을 보낼 수 있다.

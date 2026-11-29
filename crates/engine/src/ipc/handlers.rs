@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use rfsync_ipc::{IpcError, Request, Response, RootInfo, read_frame_async, write_frame_async};
+use rfsync_protocol::ShareId;
 use tokio::{io::AsyncReadExt, net::UnixStream};
 use tracing::debug;
 
@@ -24,6 +25,9 @@ pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Resu
             }
         }
         Request::Roots => return roots(stream, context).await,
+        Request::JoinRoot { share_id, path } => {
+            join_root(context, ShareId::from_bytes(share_id), path).await
+        }
     };
     write_frame_async(&mut stream, &response).await
 }
@@ -106,5 +110,26 @@ async fn roots(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcEr
             )
             .await
         }
+    }
+}
+
+/// 받은 share_id로 빈폴더를 루트로 등록한다
+async fn join_root(context: &IpcContext, share_id: ShareId, path: PathBuf) -> Response {
+    if !path.is_absolute() {
+        return Response::Error("경로는 절대 경로여야 합니다".into());
+    }
+
+    let db_path = context.db_path.clone();
+    let me = crate::DeviceId::from_cert(&context.cert);
+    match tokio::task::spawn_blocking(move || crate::join_share_root(&path, &db_path, me, share_id))
+        .await
+    {
+        Ok(Ok(_)) => {
+            // 가득 차 있어도 받는 쪽이 곧 읽을 것이므로 무시한다.
+            let _ = context.root_added.try_send(());
+            Response::Ok
+        }
+        Ok(Err(e)) => Response::Error(e.to_string()),
+        Err(e) => Response::Error(format!("등록 작업이 중단되었습니다: {e}")),
     }
 }
