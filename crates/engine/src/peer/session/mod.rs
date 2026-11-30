@@ -227,16 +227,17 @@ async fn hold_connection(
 
             let handle = PeerHandle::new(conn.clone(), control_tx.clone());
             for (peer_share_id, peer_index) in peer.shares {
-                if events
-                    .send(PeerEvent::IndexReceived {
+                if !forward(
+                    &events,
+                    PeerEvent::IndexReceived {
                         share: peer_share_id,
                         index: peer_index,
                         peer: handle.clone(),
-                    })
-                    .await
-                    .is_err()
+                    },
+                    "coordinator가 닫혀 있어 상대 목록을 전달하지 못하였습니다",
+                )
+                .await
                 {
-                    warn!("coordinator가 닫혀 있어 상대 목록을 전달하지 못하였습니다");
                     break;
                 }
             }
@@ -262,44 +263,47 @@ async fn read_control(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender
     loop {
         match read_frame(&mut recv).await {
             Ok(Message::IndexUpdate { share, entries }) => {
-                if events
-                    .send(PeerEvent::IndexUpdated {
+                if !forward(
+                    &events,
+                    PeerEvent::IndexUpdated {
                         share,
                         entries,
                         peer: peer.clone(),
-                    })
-                    .await
-                    .is_err()
+                    },
+                    "coordinator가 닫혀 있어 상대의 변경을 전달하지 못하였습니다",
+                )
+                .await
                 {
-                    warn!("coordinator가 닫혀 있어 상대의 변경을 전달하지 못하였습니다");
                     return;
                 }
             }
             Ok(Message::IndexRequest { share }) => {
-                if events
-                    .send(PeerEvent::IndexRequested {
+                if !forward(
+                    &events,
+                    PeerEvent::IndexRequested {
                         share,
                         peer: peer.clone(),
-                    })
-                    .await
-                    .is_err()
+                    },
+                    "coordinator가 닫혀있어 인덱스 요청을 받지 못하였습니다",
+                )
+                .await
                 {
-                    warn!("coordinator가 닫혀있어 인덱스 요청을 받지 못하였습니다");
                     return;
                 }
             }
             Ok(Message::IndexResponse { share, entries }) => {
                 if let Some(index) = entries {
-                    if events
-                        .send(PeerEvent::IndexReceived {
+                    if !forward(
+                        &events,
+                        PeerEvent::IndexReceived {
                             share,
                             index,
                             peer: peer.clone(),
-                        })
-                        .await
-                        .is_err()
+                        },
+                        "coordinator가 닫혀있어 인덱스 응답을 받지 못하였습니다",
+                    )
+                    .await
                     {
-                        warn!("coordinator가 닫혀있어 인덱스 응답을 받지 못하였습니다");
                         return;
                     }
                 } else {
@@ -440,6 +444,15 @@ async fn watch_new_share(
             Err(_) => return,
         }
     }
+}
+
+#[must_use]
+async fn forward(events: &Sender<PeerEvent>, ev: PeerEvent, description: &str) -> bool {
+    let sent = events.send(ev).await.is_ok();
+    if !sent {
+        warn!("{description}");
+    }
+    sent
 }
 
 #[cfg(test)]
