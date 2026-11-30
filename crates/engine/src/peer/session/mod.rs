@@ -32,6 +32,8 @@ use crate::{
 mod backoff;
 mod handshake;
 
+type SharedIndex = Arc<HashMap<ShareId, Vec<Entry>>>;
+
 /// 연결에서 이 쪽이 맡은 역할. 연결을 시작한 쪽이 스트림을 열고, 받은 쪽이 스트림을 받는다.
 #[derive(Debug, Clone, Copy)]
 enum SessionRole {
@@ -47,7 +49,7 @@ pub async fn run(
     identity: &Identity,
     port: u16,
     db_path: &Path,
-    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    index: watch::Receiver<SharedIndex>,
     events: Sender<PeerEvent>,
     mut devices_changed: Receiver<()>,
     shutdown: impl Future<Output = ()>,
@@ -125,7 +127,7 @@ fn start_dials(
     devices: &[rfsync_storage::Device],
     dialed: &mut HashSet<Vec<u8>>,
     dials: &mut JoinSet<()>,
-    index: &watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    index: &watch::Receiver<SharedIndex>,
     events: &Sender<PeerEvent>,
 ) -> Result<(), EngineError> {
     for device in devices {
@@ -159,7 +161,7 @@ async fn dial_loop(
     endpoint: Endpoint,
     addr: SocketAddr,
     config: ClientConfig,
-    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    index: watch::Receiver<SharedIndex>,
     events: Sender<PeerEvent>,
 ) {
     let mut backoff = Backoff::new();
@@ -178,7 +180,7 @@ async fn dial_loop(
 
 async fn accept_loop(
     endpoint: Endpoint,
-    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    index: watch::Receiver<SharedIndex>,
     events: Sender<PeerEvent>,
 ) {
     loop {
@@ -200,7 +202,7 @@ async fn accept_loop(
 async fn hold_connection(
     conn: QuicConnection,
     role: SessionRole,
-    index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    index: watch::Receiver<SharedIndex>,
     events: Sender<PeerEvent>,
 ) {
     // 연결을 맺는 시점의 목록을 보낸다. 이후 변경은 `IndexUpdate`로 따로 알린다.
@@ -410,7 +412,7 @@ async fn serve_file_stream(
 }
 
 async fn watch_new_share(
-    mut index: watch::Receiver<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    mut index: watch::Receiver<SharedIndex>,
     peer: PeerHandle,
     mut share_set: HashSet<ShareId>,
 ) {
