@@ -76,7 +76,7 @@ impl Coordinator {
                             false
                         },
                         PeerEvent::FileRequested { share, path, reply } => {
-                            self.on_file_requested(share, path, reply).await;
+                            self.on_file_requested(share, path, reply);
                             false
                         },
                     }
@@ -137,7 +137,7 @@ impl Coordinator {
         };
     }
 
-    async fn on_file_requested(
+    fn on_file_requested(
         &self,
         share_id: ShareId,
         path: String,
