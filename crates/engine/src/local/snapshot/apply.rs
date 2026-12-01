@@ -87,7 +87,7 @@ pub fn sync_file(
                 pending.as_ref(),
                 me,
             )?;
-            if !rfsync_storage::update_file(tx, updated)? {
+            if !rfsync_storage::update_file(tx, &updated)? {
                 return Err(EngineError::FileNotFound(target.to_path_buf()));
             }
         }
@@ -182,7 +182,7 @@ pub fn apply_diff(
             pending.as_ref(),
             me,
         )?;
-        if !rfsync_storage::update_file(tx, file)? {
+        if !rfsync_storage::update_file(tx, &file)? {
             return Err(EngineError::FileNotFound(modified_entry.path.clone()));
         }
     }

@@ -41,7 +41,7 @@ pub(crate) fn merge_versions(
         version.merge(&entry.version);
         if version != before {
             file.version = version.to_bytes()?;
-            rfsync_storage::update_file(&tx, file)?;
+            rfsync_storage::update_file(&tx, &file)?;
             merged += 1;
         }
     }

@@ -75,7 +75,7 @@ fn 버전_바이트를_저장하고_갱신한다() -> Result<(), Box<dyn Error>>
     assert_eq!(stored.version, vec![1, 2, 3]);
 
     file.version = vec![9, 8];
-    assert!(update_file(&conn, file)?);
+    assert!(update_file(&conn, &file)?);
 
     let files = get_files_by_root_id(&conn, root_id)?;
     let updated = files
@@ -107,7 +107,7 @@ fn 선택한_파일을_갱신한다() -> Result<(), Box<dyn Error>> {
     file.modified_secs = 789;
     file.modified_nanos = 123;
 
-    assert!(update_file(&conn, file)?);
+    assert!(update_file(&conn, &file)?);
 
     let files = get_files_by_root_id(&conn, root_id)?;
     let updated = files
@@ -144,7 +144,7 @@ fn 선택한_파일을_갱신한다() -> Result<(), Box<dyn Error>> {
 #[test]
 fn 갱신할_파일이_없으면_거짓을_반환한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
-    assert!(!update_file(&conn, sample_file(42))?);
+    assert!(!update_file(&conn, &sample_file(42))?);
     Ok(())
 }
 
@@ -158,7 +158,7 @@ fn 없는_폴더로_갱신하면_파일을_바꾸지_않고_거부한다() -> Re
     file.folder_id = 42;
     file.name = "changed.txt".into();
 
-    let result = update_file(&conn, file);
+    let result = update_file(&conn, &file);
 
     assert!(
         matches!(result, Err(StorageError::Sqlite(rusqlite::Error::SqliteFailure(error, _))) if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY)
@@ -182,7 +182,7 @@ fn 파일_갱신을_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Erro
     file.name = "changed.txt".into();
 
     let tx = conn.transaction()?;
-    assert!(update_file(&tx, file)?);
+    assert!(update_file(&tx, &file)?);
     tx.rollback()?;
 
     let files = get_files_by_root_id(&conn, root_id)?;
