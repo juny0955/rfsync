@@ -17,7 +17,7 @@ use tokio::{
         mpsc::{self, Receiver, Sender},
         oneshot, watch,
     },
-    task::JoinSet,
+    task::{AbortHandle, JoinSet},
     time::sleep,
 };
 use tracing::{debug, info, warn};
@@ -33,6 +33,7 @@ mod backoff;
 mod handshake;
 
 pub(crate) type SharedIndex = Arc<HashMap<ShareId, Vec<Entry>>>;
+type Dialed = HashMap<Vec<u8>, (SocketAddr, AbortHandle)>;
 
 /// 연결에서 이 쪽이 맡은 역할. 연결을 시작한 쪽이 스트림을 열고, 받은 쪽이 스트림을 받는다.
 #[derive(Debug, Clone, Copy)]
@@ -65,15 +66,14 @@ pub async fn run(
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
     let endpoint = rfsync_network::bind_quic(addr, server_config_for(identity, &devices)?)?;
 
-    let mut dialed = HashSet::new();
-    let mut dials = JoinSet::new();
-
     let session_ctx = SessionContext {
         endpoint,
         index,
         events,
     };
 
+    let mut dialed = HashMap::new();
+    let mut dials = JoinSet::new();
     start_dials(&session_ctx, identity, &devices, &mut dialed, &mut dials)?;
     let accept = tokio::spawn(accept_loop(session_ctx.clone()));
 
@@ -126,18 +126,17 @@ fn server_config_for(
     )?)
 }
 
-/// 주소를 아는 장치 가운데 아직 연결을 걸지 않은 장치마다 연결 작업을 띄운다.
+/// 장치 목록에 맞춰 연결 작업을 맞춘다. 새 장치는 띄우고, 주소가 바뀐 장치는 멈춘 뒤 새 주소로 다시 띄우고,
+/// 목록에서 사라졌거나 주소가 없어진 장치는 멈춘다. 멈추면 그 작업이 쥔 연결도 함께 끊긴다.
 fn start_dials(
     session_ctx: &SessionContext,
     identity: &Identity,
     devices: &[rfsync_storage::Device],
-    dialed: &mut HashSet<Vec<u8>>,
+    dialed: &mut Dialed,
     dials: &mut JoinSet<()>,
 ) -> Result<(), EngineError> {
+    let mut wanted = HashMap::new();
     for device in devices {
-        if dialed.contains(&device.cert_der) {
-            continue;
-        }
         let Some(addr) = device.endpoint.as_deref() else {
             continue;
         };
@@ -146,12 +145,31 @@ fn start_dials(
             warn!("저장된 주소가 올바르지 않습니다: {addr}");
             continue;
         };
+        wanted.insert(device.cert_der.as_slice(), (addr, device));
+    }
+
+    // 사라졌거나 주소가 바뀐 장치의 작업을 멈춘다.
+    dialed.retain(|cert, (addr, handle)| {
+        let keep = wanted
+            .get(cert.as_slice())
+            .is_some_and(|(new, _)| new == addr);
+        if !keep {
+            handle.abort();
+        }
+        keep
+    });
+
+    for (cert, (addr, device)) in wanted {
+        if dialed.contains_key(cert) {
+            continue;
+        }
 
         let config =
             rfsync_network::client_config(&identity.cert, &identity.key, &device.cert_der)?;
-        dials.spawn(dial_loop(session_ctx.clone(), addr, config));
-        dialed.insert(device.cert_der.clone());
+        let handle = dials.spawn(dial_loop(session_ctx.clone(), addr, config));
+        dialed.insert(cert.to_vec(), (addr, handle));
     }
+
     Ok(())
 }
 

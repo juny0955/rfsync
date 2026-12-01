@@ -232,3 +232,72 @@ async fn 종료하면_연결을_닫는다() -> Result<(), Box<dyn Error>> {
     scenario?;
     Ok(())
 }
+
+/// 데몬을 띄우고, 장치가 바뀌었다는 알림 송신구를 `scenario`에 넘긴다. `scenario`가 끝나면 종료시킨다.
+async fn with_daemon_devices<F, Fut>(fixture: &Fixture, scenario: F) -> Result<(), Box<dyn Error>>
+where
+    F: FnOnce(mpsc::Sender<()>) -> Fut,
+    Fut: Future<Output = Result<(), Box<dyn Error>>>,
+{
+    let (stop, stopped) = oneshot::channel::<()>();
+    let (devices, devices_rx) = mpsc::channel(1);
+    let (events, _rx) = mpsc::channel(8);
+    let scenario = async {
+        let result = scenario(devices).await;
+        let _ = stop.send(());
+        result
+    };
+    let (daemon, scenario) = timeout(TIMEOUT, async {
+        tokio::join!(
+            fixture.run_full(events, devices_rx, async {
+                let _ = stopped.await;
+            }),
+            scenario
+        )
+    })
+    .await?;
+
+    daemon?;
+    scenario
+}
+
+#[tokio::test]
+async fn 주소가_바뀌면_옛_연결을_끊고_새_주소로_연결한다() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let old = fixture.bind_peer(&fixture.peer)?;
+    let new = fixture.bind_peer(&fixture.peer)?;
+    fixture.pair_peer_at(old.local_addr()?)?;
+
+    let fixture = &fixture;
+    with_daemon_devices(fixture, |devices| async move {
+        let old_conn = accept_from_daemon(&old).await?;
+
+        // 다시 페어링해 주소가 바뀐 것처럼 저장하고 알린다.
+        fixture.pair_peer_at(new.local_addr()?)?;
+        devices.send(()).await?;
+
+        let new_conn = accept_from_daemon(&new).await?;
+        timeout(TIMEOUT, old_conn.closed()).await?;
+        sleep(Duration::from_millis(300)).await;
+        assert!(new_conn.close_reason().is_none());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn 주소가_그대로면_알림을_받아도_연결을_유지한다() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let peer = fixture.bind_peer(&fixture.peer)?;
+    fixture.pair_peer_at(peer.local_addr()?)?;
+
+    with_daemon_devices(&fixture, |devices| async move {
+        let conn = accept_from_daemon(&peer).await?;
+
+        devices.send(()).await?;
+        sleep(Duration::from_millis(300)).await;
+        assert!(conn.close_reason().is_none());
+        Ok(())
+    })
+    .await
+}
