@@ -258,21 +258,21 @@ fn prepare_parent(
 /// `path`가 일반 파일이고 내용의 해시가 `expected`인가. 없으면 거짓이다.
 async fn has_content(path: &Path, expected: [u8; 32]) -> Result<bool, EngineError> {
     let path = path.to_path_buf();
-    let hash = tokio::task::spawn_blocking(move || -> io::Result<Option<[u8; 32]>> {
+    blocking(move || {
         let mut file = match std::fs::File::open(&path) {
             Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
         };
+
         if !file.metadata()?.is_file() {
-            return Ok(None);
+            return Ok(false);
         }
+
         let hash = blake3::Hasher::new().update_reader(&mut file)?.finalize();
-        Ok(Some(*hash.as_bytes()))
+        Ok(*hash.as_bytes() == expected)
     })
     .await
-    .map_err(io::Error::other)??;
-    Ok(hash == Some(expected))
 }
 
 fn already_exists(requested: &str) -> EngineError {
