@@ -7,7 +7,7 @@ mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -20,7 +20,8 @@ use tracing::{info, warn};
 
 use crate::{
     actions::{blocking, serve_file},
-    local::{all_roots, load_index, spawn_watcher},
+    error::EngineError,
+    local::{LocalRoot, all_roots, load_index, spawn_watcher},
     peer::{FileOffer, PeerEvent, PeerHandle, SharedIndex},
     plan::changed_entries,
 };
@@ -157,54 +158,35 @@ impl Coordinator {
     /// 데몬이 도는 중에 루트가 등록되었다.
     async fn on_root_added(&mut self) -> bool {
         let db_path = self.db_path.clone();
-        let share_ids: HashSet<ShareId> = self.roots.keys().copied().collect();
 
-        let result = blocking(move || {
-            let local_roots = all_roots(&db_path)?;
-
-            let mut new_roots = Vec::new();
-            for local in local_roots {
-                if !share_ids.contains(&local.share_id) {
-                    let index = match load_index(&db_path, local.id) {
-                        Ok(index) => index,
-                        Err(e) => {
-                            warn!("새로운 루트 추가 실패: {} {e}", local.id);
-                            continue;
-                        }
-                    };
-
-                    new_roots.push((local, index));
-                }
-            }
-
-            Ok(new_roots)
-        })
-        .await;
-
-        match result {
-            Ok(new_roots) => {
-                let mut added = false;
-                for (new_root, new_index) in new_roots {
-                    match spawn_watcher(
-                        &self.db_path,
-                        &new_root,
-                        self.local_signal.clone(),
-                        self.me,
-                    ) {
-                        Ok(()) => {
-                            info!("새 루트를 감시합니다: {}", new_root.path.display());
-                            self.roots
-                                .insert(new_root.share_id, RootState::new(new_root, new_index));
-                            added = true;
-                        }
-                        Err(e) => warn!("새 루트의 감시를 시작하지 못했습니다: {e}"),
-                    }
-                }
-
-                added
-            }
+        let known: HashSet<ShareId> = self.roots.keys().copied().collect();
+        let new_roots = match blocking(move || load_new_roots(&db_path, &known)).await {
+            Ok(new_roots) => new_roots,
             Err(e) => {
                 warn!("새 루트를 읽지 못했습니다: {e}");
+                return false;
+            }
+        };
+
+        let mut added = false;
+        for (root, index) in new_roots {
+            added |= self.start_root(root, index);
+        }
+
+        added
+    }
+
+    /// 새 루트의 watcher를 띄우고 등록한다
+    fn start_root(&mut self, root: LocalRoot, index: Vec<Entry>) -> bool {
+        match spawn_watcher(&self.db_path, &root, self.local_signal.clone(), self.me) {
+            Ok(()) => {
+                info!("새로운 루트를 감시합니다: {}", root.path.display());
+                self.roots
+                    .insert(root.share_id, RootState::new(root, index));
+                true
+            }
+            Err(e) => {
+                warn!("새로운 루트의 감시를 시작하지 못하였습니다: {e}");
                 false
             }
         }
@@ -260,4 +242,31 @@ pub(crate) fn indexes_by_share(
         .iter()
         .map(|(share_id, state)| (*share_id, state.index.clone()))
         .collect()
+}
+
+/// 등록된 루트중 새로운 루트를 반환한다
+fn load_new_roots(
+    db_path: &Path,
+    known: &HashSet<ShareId>,
+) -> Result<Vec<(LocalRoot, Vec<Entry>)>, EngineError> {
+    let local_roots = all_roots(db_path)?;
+
+    let mut new_roots = Vec::new();
+    for local in local_roots {
+        if known.contains(&local.share_id) {
+            continue;
+        }
+
+        let index = match load_index(db_path, local.id) {
+            Ok(index) => index,
+            Err(e) => {
+                warn!("새로운 루트 추가 실패: {} {e}", local.id);
+                continue;
+            }
+        };
+
+        new_roots.push((local, index));
+    }
+
+    Ok(new_roots)
 }
