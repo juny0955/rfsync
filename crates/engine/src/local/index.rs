@@ -150,7 +150,7 @@ mod tests {
             .find(|file| file.name == "a.txt")
             .unwrap();
         file.version = stored.to_bytes().unwrap();
-        rfsync_storage::update_file(&conn, file).unwrap();
+        rfsync_storage::update_file(&conn, &file).unwrap();
 
         let entries = build_index(&conn, root_id).unwrap();
 
@@ -169,7 +169,7 @@ mod tests {
             .unwrap()
             .remove(0);
         file.version = Vec::new();
-        rfsync_storage::update_file(&conn, file).unwrap();
+        rfsync_storage::update_file(&conn, &file).unwrap();
 
         assert!(build_index(&conn, root_id).is_err());
     }

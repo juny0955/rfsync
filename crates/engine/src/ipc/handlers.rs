@@ -1,12 +1,14 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rfsync_ipc::{IpcError, Request, Response, RootInfo, read_frame_async, write_frame_async};
-use rfsync_protocol::ShareId;
+use rfsync_protocol::{DeviceId, ShareId};
 use tokio::{io::AsyncReadExt, net::UnixStream};
 use tracing::debug;
 
 use super::IpcContext;
 use crate::{
+    actions::blocking,
+    error::EngineError,
     local::all_roots,
     peer::{bind_pair_listener, pair_connect, pair_listen},
 };
@@ -32,21 +34,42 @@ pub(super) async fn handle(mut stream: UnixStream, context: &IpcContext) -> Resu
     write_frame_async(&mut stream, &response).await
 }
 
-/// 폴더를 루트로 등록한다. 초기 스냅샷이 디스크를 훑으므로 블로킹 스레드에서 돈다.
+/// 폴더를 루트로 등록한다
 async fn add_root(path: PathBuf, context: &IpcContext) -> Response {
+    let db_path = context.db_path.clone();
+    register(path, context, move |path, me| {
+        crate::register_root(path, &db_path, me)
+    })
+    .await
+}
+
+/// 받은 share_id로 빈폴더를 루트로 등록한다
+async fn join_root(context: &IpcContext, share_id: ShareId, path: PathBuf) -> Response {
+    let db_path = context.db_path.clone();
+    register(path, context, move |path, me| {
+        crate::join_share_root(path, &db_path, me, share_id)
+    })
+    .await
+}
+
+/// 초기 스냅샷이 디스크를 훑으므로 블로킹 스레드에서 돈다.
+async fn register(
+    path: PathBuf,
+    context: &IpcContext,
+    work: impl FnOnce(&Path, DeviceId) -> Result<i64, EngineError> + Send + 'static,
+) -> Response {
     if !path.is_absolute() {
         return Response::Error("경로는 절대 경로여야 합니다".into());
     }
-    let db_path = context.db_path.clone();
-    let me = crate::DeviceId::from_cert(&context.cert);
-    match tokio::task::spawn_blocking(move || crate::register_root(&path, &db_path, me)).await {
-        Ok(Ok(_)) => {
+
+    let me = DeviceId::from_cert(&context.cert);
+    match blocking(move || work(&path, me)).await {
+        Ok(_) => {
             // 가득 차 있어도 받는 쪽이 곧 읽을 것이므로 무시한다.
             let _ = context.root_added.try_send(());
             Response::Ok
         }
-        Ok(Err(e)) => Response::Error(e.to_string()),
-        Err(e) => Response::Error(format!("등록 작업이 중단되었습니다: {e}")),
+        Err(e) => Response::Error(e.to_string()),
     }
 }
 
@@ -88,8 +111,8 @@ async fn pair_listen_request(mut stream: UnixStream, context: &IpcContext) -> Re
 async fn roots(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcError> {
     let db_path = context.db_path.clone();
 
-    match tokio::task::spawn_blocking(move || all_roots(&db_path)).await {
-        Ok(Ok(roots)) => {
+    match blocking(move || all_roots(&db_path)).await {
+        Ok(roots) => {
             let results = roots
                 .into_iter()
                 .map(|root| RootInfo {
@@ -99,37 +122,8 @@ async fn roots(mut stream: UnixStream, context: &IpcContext) -> Result<(), IpcEr
                 .collect();
 
             write_frame_async(&mut stream, &Response::Roots(results)).await?;
-            write_frame_async(&mut stream, &Response::Ok).await?;
-            Ok(())
+            write_frame_async(&mut stream, &Response::Ok).await
         }
-        Ok(Err(e)) => write_frame_async(&mut stream, &Response::Error(e.to_string())).await,
-        Err(e) => {
-            write_frame_async(
-                &mut stream,
-                &Response::Error(format!("조회 작업이 중단되었습니다: {e}")),
-            )
-            .await
-        }
-    }
-}
-
-/// 받은 share_id로 빈폴더를 루트로 등록한다
-async fn join_root(context: &IpcContext, share_id: ShareId, path: PathBuf) -> Response {
-    if !path.is_absolute() {
-        return Response::Error("경로는 절대 경로여야 합니다".into());
-    }
-
-    let db_path = context.db_path.clone();
-    let me = crate::DeviceId::from_cert(&context.cert);
-    match tokio::task::spawn_blocking(move || crate::join_share_root(&path, &db_path, me, share_id))
-        .await
-    {
-        Ok(Ok(_)) => {
-            // 가득 차 있어도 받는 쪽이 곧 읽을 것이므로 무시한다.
-            let _ = context.root_added.try_send(());
-            Response::Ok
-        }
-        Ok(Err(e)) => Response::Error(e.to_string()),
-        Err(e) => Response::Error(format!("등록 작업이 중단되었습니다: {e}")),
+        Err(e) => write_frame_async(&mut stream, &Response::Error(e.to_string())).await,
     }
 }

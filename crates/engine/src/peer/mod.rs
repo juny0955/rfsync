@@ -10,8 +10,9 @@ mod session;
 pub use event::{FileOffer, PeerEvent};
 pub use handle::PeerHandle;
 #[cfg(test)]
-pub(crate) use handle::{ControlMessage, TestPeer};
+pub(crate) use handle::TestPeer;
 pub use identity::{Identity, load_or_create_identity};
 pub(crate) use pairing::{bind_pair_listener, pair_connect, pair_listen};
 pub use pairing::{connect, listen};
+pub(crate) use session::SharedIndex;
 pub(crate) use session::run;

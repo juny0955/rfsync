@@ -134,7 +134,7 @@ pub fn mark_file_deleted(
     Ok(deleted > 0)
 }
 
-pub fn update_file(conn: &Connection, file: File) -> Result<bool, StorageError> {
+pub fn update_file(conn: &Connection, file: &File) -> Result<bool, StorageError> {
     let updated = conn.execute(
         "
             UPDATE files SET
