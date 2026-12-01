@@ -14,20 +14,6 @@ pub struct FileDownload {
     pub reader: QuicRecvStream,
 }
 
-/// 제어 스트림에서 주고받는 메세지
-#[derive(Debug)]
-pub enum ControlMessage {
-    /// 인덱스 변경 알림
-    Update { share: ShareId, entries: Vec<Entry> },
-    /// 인덱스 목록 요청
-    Request { share: ShareId },
-    /// 인덱스 목록 응답
-    Response {
-        share: ShareId,
-        entries: Option<Vec<Entry>>,
-    },
-}
-
 /// 상대와 맺은 연결을 가리키는 손잡이. 복제해서 다른 작업에 넘길 수 있다.
 ///
 /// 파일을 받으려면 coordinator가 이 손잡이로 요청을 보낸다. 세션은 요청을 보내고 응답 헤더를 읽는
@@ -36,15 +22,12 @@ pub enum ControlMessage {
 pub struct PeerHandle {
     conn: QuicConnection,
     /// 세션의 제어 스트림 쓰기 작업으로 가는 통로
-    control_sender: Sender<ControlMessage>,
+    control_tx: Sender<Message>,
 }
 
 impl PeerHandle {
-    pub(super) fn new(conn: QuicConnection, control_sender: Sender<ControlMessage>) -> Self {
-        Self {
-            conn,
-            control_sender,
-        }
+    pub(super) fn new(conn: QuicConnection, control_tx: Sender<Message>) -> Self {
+        Self { conn, control_tx }
     }
 
     /// 연결된 상대의 장치 ID. 상대의 인증서에서 계산하므로 상대가 나를 부르는 ID와 같다.
@@ -59,18 +42,13 @@ impl PeerHandle {
         share: ShareId,
         entries: Vec<Entry>,
     ) -> Result<(), EngineError> {
-        self.control_sender
-            .send(ControlMessage::Update { share, entries })
+        self.send_control(Message::IndexUpdate { share, entries })
             .await
-            .map_err(|_| EngineError::PeerDisconnected)
     }
 
     /// 상대에게 파일 목록을 요청한다
     pub async fn send_request(&self, share: ShareId) -> Result<(), EngineError> {
-        self.control_sender
-            .send(ControlMessage::Request { share })
-            .await
-            .map_err(|_| EngineError::PeerDisconnected)
+        self.send_control(Message::IndexRequest { share }).await
     }
 
     /// 상대에게 파일 목록을 응답한다
@@ -79,10 +57,8 @@ impl PeerHandle {
         share: ShareId,
         entries: Option<Vec<Entry>>,
     ) -> Result<(), EngineError> {
-        self.control_sender
-            .send(ControlMessage::Response { share, entries })
+        self.send_control(Message::IndexResponse { share, entries })
             .await
-            .map_err(|_| EngineError::PeerDisconnected)
     }
 
     /// 상대에게 파일 하나를 요청한다. `path`는 루트 기준 상대 경로(`Entry.path`)다.
@@ -118,6 +94,13 @@ impl PeerHandle {
             )),
         }
     }
+
+    async fn send_control(&self, msg: Message) -> Result<(), EngineError> {
+        self.control_tx
+            .send(msg)
+            .await
+            .map_err(|_| EngineError::PeerDisconnected)
+    }
 }
 
 /// 테스트에서 쓰는, 실제 연결 위의 손잡이. 손잡이가 제어 스트림에 쓰려던 항목을 `control`로 받아 본다.
@@ -125,7 +108,7 @@ impl PeerHandle {
 #[cfg(test)]
 pub(crate) struct TestPeer {
     pub handle: PeerHandle,
-    pub control: tokio::sync::mpsc::Receiver<ControlMessage>,
+    pub control: tokio::sync::mpsc::Receiver<Message>,
     _endpoints: (rfsync_network::Endpoint, rfsync_network::Endpoint),
     /// 손잡이 반대편(상대 장치 쪽) 연결.
     _remote: QuicConnection,

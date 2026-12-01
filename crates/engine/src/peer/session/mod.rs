@@ -26,7 +26,7 @@ use self::{backoff::Backoff, handshake::handshake};
 use super::identity::{Identity, SERVER_NAME};
 use crate::{
     error::EngineError,
-    peer::{PeerEvent, PeerHandle, handle::ControlMessage},
+    peer::{PeerEvent, PeerHandle},
 };
 
 mod backoff;
@@ -316,31 +316,11 @@ async fn read_control(mut recv: QuicRecvStream, peer: PeerHandle, events: Sender
 }
 
 /// 손잡이로 들어온 변경 항목을 제어 스트림으로 상대에게 보낸다.
-async fn write_control(mut send: QuicSendStream, mut updates: Receiver<ControlMessage>) {
-    while let Some(event) = updates.recv().await {
-        match event {
-            ControlMessage::Update { share, entries } => {
-                if let Err(e) =
-                    write_frame(&mut send, &Message::IndexUpdate { share, entries }).await
-                {
-                    warn!("변경 목록을 보내지 못했습니다: {e}");
-                    return;
-                }
-            }
-            ControlMessage::Request { share } => {
-                if let Err(e) = write_frame(&mut send, &Message::IndexRequest { share }).await {
-                    warn!("파일 목록을 요청하지 못했습니다: {e}");
-                    return;
-                }
-            }
-            ControlMessage::Response { share, entries } => {
-                if let Err(e) =
-                    write_frame(&mut send, &Message::IndexResponse { share, entries }).await
-                {
-                    warn!("파일 목록을 응답하지 못했습니다: {e}");
-                    return;
-                }
-            }
+async fn write_control(mut send: QuicSendStream, mut control_rx: Receiver<Message>) {
+    while let Some(message) = control_rx.recv().await {
+        if let Err(e) = write_frame(&mut send, &message).await {
+            warn!("제어 메세지를 보내지 못하였습니다: {e}");
+            return;
         }
     }
 }

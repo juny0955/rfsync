@@ -1,10 +1,8 @@
+use rfsync_protocol::Message;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::{
-    local::LocalRoot,
-    peer::{ControlMessage, FileOffer},
-};
+use crate::{local::LocalRoot, peer::FileOffer};
 
 /// 테스트에서 등록하는 루트의 share.
 fn share() -> ShareId {
@@ -148,7 +146,7 @@ async fn 아는_share의_목록_요청에는_목록을_보내고_요청한_상�
     let sent = peer.control.try_recv().unwrap();
     assert!(matches!(
         sent,
-        ControlMessage::Response { share: s, entries: Some(entries) }
+        Message::IndexResponse { share: s, entries: Some(entries) }
             if s == share() && entries == vec![entry("a.txt")]
     ));
     assert_eq!(coordinator.roots[&share()].peers.len(), 1);
@@ -167,7 +165,7 @@ async fn 비어_있는_share의_목록_요청에는_빈_목록을_보낸다() {
     let sent = peer.control.try_recv().unwrap();
     assert!(matches!(
         sent,
-        ControlMessage::Response { entries: Some(entries), .. } if entries.is_empty()
+        Message::IndexResponse { entries: Some(entries), .. } if entries.is_empty()
     ));
     assert_eq!(coordinator.roots[&share()].peers.len(), 1);
 }
@@ -185,7 +183,7 @@ async fn 모르는_share의_목록_요청에는_none으로_답하고_peers는_�
     let sent = peer.control.try_recv().unwrap();
     assert!(matches!(
         sent,
-        ControlMessage::Response { share: s, entries: None } if s == other
+        Message::IndexResponse { share: s, entries: None } if s == other
     ));
     assert!(coordinator.roots[&share()].peers.is_empty());
 }
@@ -222,7 +220,7 @@ async fn 같은_장치가_다시_등록되면_새_손잡이로_바꾼다() {
         .unwrap();
     assert!(matches!(
         new.control.try_recv(),
-        Ok(ControlMessage::Update { .. })
+        Ok(Message::IndexUpdate { .. })
     ));
     assert!(old.control.try_recv().is_err());
 }
