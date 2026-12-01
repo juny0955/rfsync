@@ -39,12 +39,11 @@ pub fn sync_directory(
         return Err(EngineError::FileNotFound(target.to_path_buf()));
     }
 
-    let folders = rfsync_storage::get_folders_with_under_path(tx, root_id, target_path)?;
-    let folder_ids: Vec<i64> = folders.iter().map(|folder| folder.id).collect();
-    let files = rfsync_storage::get_files_in_folder_ids(tx, &folder_ids)?;
+    let (folders, files) = folders_and_files_under(tx, root_id, target_path)?;
 
     let diff = calc_diff(&entries, &folders, &files)?;
     apply_diff(tx, root_id, &folders, &files, diff, me)?;
+
     Ok(())
 }
 
@@ -198,15 +197,14 @@ fn mark_folder_tree_deleted(
     target_path: &str,
     me: DeviceId,
 ) -> Result<(), EngineError> {
-    let folders = rfsync_storage::get_folders_with_under_path(tx, root_id, target_path)?;
-    let folder_ids: Vec<i64> = folders.iter().map(|folder| folder.id).collect();
+    let (folders, files) = folders_and_files_under(tx, root_id, target_path)?;
 
     let folder_paths: HashMap<i64, &str> = folders
         .iter()
         .map(|folder| (folder.id, folder.relative_path.as_str()))
         .collect();
 
-    for file in rfsync_storage::get_files_in_folder_ids(tx, &folder_ids)? {
+    for file in files {
         let folder_path = folder_paths.get(&file.folder_id).copied().unwrap_or("");
         let path = if folder_path.is_empty() {
             file.name.clone()
@@ -268,6 +266,18 @@ fn take_matching_pending(
     }
     rfsync_storage::put_sync_pending(tx, root_id, &pending)?;
     Ok(None)
+}
+
+/// 경로 아래(경로 자신 포함) 폴더 행과 그 폴더들의 파일 행을 읽는다.
+fn folders_and_files_under(
+    tx: &rfsync_storage::Transaction<'_>,
+    root_id: i64,
+    target_path: &str,
+) -> Result<(Vec<Folder>, Vec<File>), EngineError> {
+    let folders = rfsync_storage::get_folders_with_under_path(tx, root_id, target_path)?;
+    let folder_ids: Vec<i64> = folders.iter().map(|folder| folder.id).collect();
+    let files = rfsync_storage::get_files_in_folder_ids(tx, &folder_ids)?;
+    Ok((folders, files))
 }
 
 fn split_parent_and_name(target_path: &str) -> (&str, &str) {
