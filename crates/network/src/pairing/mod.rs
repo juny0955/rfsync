@@ -99,11 +99,11 @@ async fn verify_spake2(
     message: &[u8],
     state: PartyState,
 ) -> Result<Spake2Output, NetworkError> {
-    let peer_message = exchange_messge(stream, message).await?;
+    let peer_message = exchange_message(stream, message).await?;
 
     let output = state.finish(&peer_message)?;
 
-    let confirmation = exchange_messge(stream, &output.confirmation_mac).await?;
+    let confirmation = exchange_message(stream, &output.confirmation_mac).await?;
     output.verify_peer_confirmation(&confirmation)?;
 
     Ok(output)
@@ -126,7 +126,7 @@ async fn exchange_certificate(
     frame.extend_from_slice(certificate);
     frame.extend_from_slice(tag.as_ref());
 
-    let mut peer_frame = exchange_messge(stream, &frame).await?;
+    let mut peer_frame = exchange_message(stream, &frame).await?;
     let (peer_der, peer_tag) = peer_frame
         .split_last_chunk::<32>()
         .filter(|(der, _)| !der.is_empty())
@@ -139,7 +139,7 @@ async fn exchange_certificate(
     Ok(peer_frame)
 }
 
-async fn exchange_messge(
+async fn exchange_message(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     message: &[u8],
 ) -> Result<Vec<u8>, NetworkError> {
