@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::error::FsError;
+use crate::ignore::is_ignored;
 
 #[derive(Debug)]
 pub struct FsEntry {
@@ -39,6 +40,10 @@ pub fn scan(root: &Path) -> Result<Vec<FsEntry>, FsError> {
     while let Some(directory) = directories.pop() {
         for entry in fs::read_dir(root.join(&directory))? {
             let entry = entry?;
+            if is_ignored(&entry.file_name()) {
+                continue;
+            }
+
             let path = directory.join(entry.file_name());
 
             let file_type = entry.file_type()?;
@@ -67,6 +72,10 @@ pub fn scan_path(root: &Path, path: &Path) -> Result<Option<FsEntry>, FsError> {
             .all(|component| matches!(component, Component::Normal(_)))
     {
         return Err(FsError::InvalidRelativePath(path.to_path_buf()));
+    }
+
+    if path.components().any(|c| is_ignored(c.as_os_str())) {
+        return Ok(None);
     }
 
     let mut full_path = root.to_path_buf();
@@ -258,6 +267,46 @@ mod tests {
 
         assert!(scan_path(&root, Path::new("link/file"))?.is_none());
         assert!(scan_path(&root, Path::new("file-link"))?.is_none());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn scan은_무시할_파일과_무시할_폴더_아래를_뺀다() -> Result<(), FsError> {
+        let root = test_root()?;
+        fs::create_dir(root.join("nested"))?;
+        fs::create_dir(root.join(".Trashes"))?;
+        fs::write(root.join(".Trashes/old.txt"), b"test")?;
+        fs::write(root.join(".DS_Store"), b"test")?;
+        fs::write(root.join("nested/Thumbs.db"), b"test")?;
+        fs::write(root.join("nested/._file.txt"), b"test")?;
+        fs::write(root.join("nested/.rfsync-tmp-1"), b"test")?;
+        fs::write(root.join("nested/file.txt"), b"test")?;
+
+        let entries = scan(&root)?;
+        fs::remove_dir_all(&root)?;
+
+        let mut paths: Vec<_> = entries.into_iter().map(|entry| entry.path).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![PathBuf::from("nested"), PathBuf::from("nested/file.txt")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scan_path는_무시할_파일이나_무시할_폴더_아래에는_none을_반환한다() -> Result<(), FsError> {
+        let root = test_root()?;
+        fs::create_dir(root.join(".Trashes"))?;
+        fs::write(root.join(".Trashes/old.txt"), b"test")?;
+        fs::write(root.join(".DS_Store"), b"test")?;
+        fs::write(root.join(".rfsync-tmp-1"), b"test")?;
+
+        assert!(scan_path(&root, Path::new(".DS_Store"))?.is_none());
+        assert!(scan_path(&root, Path::new(".rfsync-tmp-1"))?.is_none());
+        assert!(scan_path(&root, Path::new(".Trashes"))?.is_none());
+        assert!(scan_path(&root, Path::new(".Trashes/old.txt"))?.is_none());
         fs::remove_dir_all(root)?;
         Ok(())
     }

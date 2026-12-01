@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rfsync_fs::TEMP_PREFIX;
 use rfsync_protocol::Entry;
 use tokio::{
     fs::File,
@@ -129,9 +130,6 @@ pub(crate) enum OnExisting {
     /// `EngineError::LocalChanged`로 실패한다(내 수정을 잃지 않기 위해). 파일이 없어졌어도 같다.
     ReplaceIfHash([u8; 32]),
 }
-
-/// 받는 도중의 파일 이름 앞에 붙이는 말. 끝나면 이름이 바뀌거나 지워진다.
-const TEMP_PREFIX: &str = ".rfsync-tmp-";
 
 const BUFFER_SIZE: usize = 64 * 1024;
 
