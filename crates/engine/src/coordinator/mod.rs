@@ -64,62 +64,62 @@ impl Coordinator {
 
     pub(crate) async fn run(mut self, mut inbox: Inbox) {
         loop {
-            tokio::select! {
+            let changed = tokio::select! {
                 event = inbox.events.recv() => {
                     let Some(event) = event else { break };
                     match event {
                         PeerEvent::IndexReceived { share, index, peer } => self.on_index_received(share, index, peer).await,
                         PeerEvent::IndexUpdated { share, entries, peer } => self.on_index_updated(share, entries, peer).await,
-                        PeerEvent::IndexRequested { share, peer } => self.on_index_requested(share, peer).await,
-                        PeerEvent::FileRequested { share, path, reply } => self.on_file_requested(share, path, reply).await,
+                        PeerEvent::IndexRequested { share, peer } => {
+                            self.on_index_requested(share, peer).await;
+                            false
+                        },
+                        PeerEvent::FileRequested { share, path, reply } => {
+                            self.on_file_requested(share, path, reply).await;
+                            false
+                        },
                     }
                 }
-                Some(share_id) = inbox.local_changed.recv() => {
-                    // 신호 올때마다 DB Read
-                    let changed = self.on_local_changed(share_id).await;
+                // 신호 올때마다 DB Read
+                Some(share_id) = inbox.local_changed.recv() => self.on_local_changed(share_id).await,
+                Some(()) = inbox.root_added.recv() => self.on_root_added().await
+            };
 
-                    if changed {
-                        self.publish_index();
-                    }
-                }
-                Some(()) = inbox.root_added.recv() => {
-                    let changed = self.on_root_added().await;
-
-                    if changed {
-                        self.publish_index();
-                    }
-                }
+            if changed {
+                self.publish_index();
             }
         }
     }
 
-    async fn on_index_received(&mut self, share_id: ShareId, index: Vec<Entry>, peer: PeerHandle) {
-        let changed = if let Some(state) = self.roots.get_mut(&share_id) {
-            state.add_peer(peer.clone());
-            state
-                .on_peer_entries(&self.db_path, self.me, &index, peer)
-                .await
-        } else {
-            false
+    async fn on_index_received(
+        &mut self,
+        share_id: ShareId,
+        index: Vec<Entry>,
+        peer: PeerHandle,
+    ) -> bool {
+        let Some(state) = self.roots.get_mut(&share_id) else {
+            return false;
         };
 
-        if changed {
-            self.publish_index();
-        }
+        state.add_peer(peer.clone());
+        state
+            .on_peer_entries(&self.db_path, self.me, &index, peer)
+            .await
     }
 
-    async fn on_index_updated(&mut self, share_id: ShareId, entries: Vec<Entry>, peer: PeerHandle) {
-        let changed = if let Some(state) = self.roots.get_mut(&share_id) {
-            state
-                .on_peer_entries(&self.db_path, self.me, &entries, peer)
-                .await
-        } else {
-            false
+    async fn on_index_updated(
+        &mut self,
+        share_id: ShareId,
+        entries: Vec<Entry>,
+        peer: PeerHandle,
+    ) -> bool {
+        let Some(state) = self.roots.get_mut(&share_id) else {
+            return false;
         };
 
-        if changed {
-            self.publish_index();
-        }
+        state
+            .on_peer_entries(&self.db_path, self.me, &entries, peer)
+            .await
     }
 
     async fn on_index_requested(&mut self, share_id: ShareId, peer: PeerHandle) {
