@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use crate::{
     actions::{blocking, serve_file},
     local::{all_roots, load_index, spawn_watcher},
-    peer::{FileOffer, PeerEvent, PeerHandle},
+    peer::{FileOffer, PeerEvent, PeerHandle, SharedIndex},
     plan::changed_entries,
 };
 
@@ -33,7 +33,7 @@ pub(crate) struct Coordinator {
     pub roots: HashMap<ShareId, RootState>,
     pub db_path: PathBuf,
     /// 바뀐 내 파일 목록을 세션에 알린다.
-    pub index_tx: watch::Sender<Arc<HashMap<ShareId, Vec<Entry>>>>,
+    pub index_tx: watch::Sender<SharedIndex>,
     /// 감시를 새로 띄울 때 넘겨 줄 "내 폴더가 바뀌었다" 신호의 송신구.
     pub local_signal: UnboundedSender<ShareId>,
 }
@@ -50,7 +50,7 @@ impl Coordinator {
         me: DeviceId,
         roots: HashMap<ShareId, RootState>,
         db_path: PathBuf,
-        index_tx: watch::Sender<Arc<HashMap<ShareId, Vec<Entry>>>>,
+        index_tx: watch::Sender<SharedIndex>,
         local_signal: UnboundedSender<ShareId>,
     ) -> Self {
         Self {

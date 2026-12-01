@@ -32,13 +32,20 @@ use crate::{
 mod backoff;
 mod handshake;
 
-type SharedIndex = Arc<HashMap<ShareId, Vec<Entry>>>;
+pub(crate) type SharedIndex = Arc<HashMap<ShareId, Vec<Entry>>>;
 
 /// 연결에서 이 쪽이 맡은 역할. 연결을 시작한 쪽이 스트림을 열고, 받은 쪽이 스트림을 받는다.
 #[derive(Debug, Clone, Copy)]
 enum SessionRole {
     Dialer,
     Acceptor,
+}
+
+#[derive(Clone)]
+struct SessionContext {
+    endpoint: Endpoint,
+    index: watch::Receiver<SharedIndex>,
+    events: Sender<PeerEvent>,
 }
 
 /// 페어링된 상대들과 연결을 맺고 지킨다. 페어링된 상대가 없어도 시작하며, `devices_changed`로 알려 주면
@@ -60,16 +67,15 @@ pub async fn run(
 
     let mut dialed = HashSet::new();
     let mut dials = JoinSet::new();
-    start_dials(
-        &endpoint,
-        identity,
-        &devices,
-        &mut dialed,
-        &mut dials,
-        &index,
-        &events,
-    )?;
-    let accept = tokio::spawn(accept_loop(endpoint.clone(), index.clone(), events.clone()));
+
+    let session_ctx = SessionContext {
+        endpoint,
+        index,
+        events,
+    };
+
+    start_dials(&session_ctx, identity, &devices, &mut dialed, &mut dials)?;
+    let accept = tokio::spawn(accept_loop(session_ctx.clone()));
 
     let mut shutdown = pin!(shutdown);
     loop {
@@ -79,8 +85,8 @@ pub async fn run(
             Some(()) = devices_changed.recv() => {
                 let result = list_devices(db_path).and_then(|devices| {
                     // 이미 맺은 연결은 그대로 두고, 앞으로 오는 접속부터 새 목록으로 검증한다.
-                    endpoint.set_server_config(Some(server_config_for(identity, &devices)?));
-                    start_dials(&endpoint, identity, &devices, &mut dialed, &mut dials, &index, &events)
+                    session_ctx.endpoint.set_server_config(Some(server_config_for(identity, &devices)?));
+                    start_dials(&session_ctx, identity, &devices, &mut dialed, &mut dials)
                 });
                 match result {
                     Ok(()) => info!("페어링된 장치 목록을 다시 읽었습니다"),
@@ -91,9 +97,9 @@ pub async fn run(
     }
 
     accept.abort();
-    endpoint.close(0u32.into(), b"shutdown");
+    session_ctx.endpoint.close(0u32.into(), b"shutdown");
     dials.shutdown().await;
-    endpoint.wait_idle().await;
+    session_ctx.endpoint.wait_idle().await;
 
     Ok(())
 }
@@ -122,13 +128,11 @@ fn server_config_for(
 
 /// 주소를 아는 장치 가운데 아직 연결을 걸지 않은 장치마다 연결 작업을 띄운다.
 fn start_dials(
-    endpoint: &Endpoint,
+    session_ctx: &SessionContext,
     identity: &Identity,
     devices: &[rfsync_storage::Device],
     dialed: &mut HashSet<Vec<u8>>,
     dials: &mut JoinSet<()>,
-    index: &watch::Receiver<SharedIndex>,
-    events: &Sender<PeerEvent>,
 ) -> Result<(), EngineError> {
     for device in devices {
         if dialed.contains(&device.cert_der) {
@@ -145,32 +149,22 @@ fn start_dials(
 
         let config =
             rfsync_network::client_config(&identity.cert, &identity.key, &device.cert_der)?;
-        dials.spawn(dial_loop(
-            endpoint.clone(),
-            addr,
-            config,
-            index.clone(),
-            events.clone(),
-        ));
+        dials.spawn(dial_loop(session_ctx.clone(), addr, config));
         dialed.insert(device.cert_der.clone());
     }
     Ok(())
 }
 
-async fn dial_loop(
-    endpoint: Endpoint,
-    addr: SocketAddr,
-    config: ClientConfig,
-    index: watch::Receiver<SharedIndex>,
-    events: Sender<PeerEvent>,
-) {
+async fn dial_loop(session_ctx: SessionContext, addr: SocketAddr, config: ClientConfig) {
     let mut backoff = Backoff::new();
 
     loop {
-        match rfsync_network::connect_quic(&endpoint, addr, SERVER_NAME, config.clone()).await {
+        match rfsync_network::connect_quic(&session_ctx.endpoint, addr, SERVER_NAME, config.clone())
+            .await
+        {
             Ok(conn) => {
                 backoff.reset();
-                hold_connection(conn, SessionRole::Dialer, index.clone(), events.clone()).await;
+                hold_connection(conn, SessionRole::Dialer, session_ctx.clone()).await;
             }
             Err(e) => warn!("{addr} 연결 실패: {e}"),
         }
@@ -178,19 +172,14 @@ async fn dial_loop(
     }
 }
 
-async fn accept_loop(
-    endpoint: Endpoint,
-    index: watch::Receiver<SharedIndex>,
-    events: Sender<PeerEvent>,
-) {
+async fn accept_loop(session_ctx: SessionContext) {
     loop {
-        match rfsync_network::accept_quic(&endpoint).await {
+        match rfsync_network::accept_quic(&session_ctx.endpoint).await {
             Ok(conn) => {
                 tokio::spawn(hold_connection(
                     conn,
                     SessionRole::Acceptor,
-                    index.clone(),
-                    events.clone(),
+                    session_ctx.clone(),
                 ));
             }
             Err(NetworkError::QuicEndpointClosed) => return,
@@ -199,14 +188,9 @@ async fn accept_loop(
     }
 }
 
-async fn hold_connection(
-    conn: QuicConnection,
-    role: SessionRole,
-    index: watch::Receiver<SharedIndex>,
-    events: Sender<PeerEvent>,
-) {
+async fn hold_connection(conn: QuicConnection, role: SessionRole, session_ctx: SessionContext) {
     // 연결을 맺는 시점의 목록을 보낸다. 이후 변경은 `IndexUpdate`로 따로 알린다.
-    let shares = index.borrow().clone();
+    let shares = session_ctx.index.borrow().clone();
     debug!("연결 시작: {role:?}, 보낼 파일 목록 {}개", shares.len());
 
     // 핸드셰이크 뒤에도 제어 스트림을 닫지 않고 연결이 끝날 때까지 쓴다. 작업은 JoinSet이 버려질 때 함께 끝난다.
@@ -228,7 +212,7 @@ async fn hold_connection(
             let handle = PeerHandle::new(conn.clone(), control_tx.clone());
             for (peer_share_id, peer_index) in peer.shares {
                 if !forward(
-                    &events,
+                    &session_ctx.events,
                     PeerEvent::IndexReceived {
                         share: peer_share_id,
                         index: peer_index,
@@ -242,11 +226,19 @@ async fn hold_connection(
                 }
             }
 
-            tasks.spawn(watch_new_share(index.clone(), handle.clone(), shares_set));
+            tasks.spawn(watch_new_share(
+                session_ctx.index.clone(),
+                handle.clone(),
+                shares_set,
+            ));
             // 핸드셰이크가 끝난 연결에서만 상대의 파일 요청을 받는다.
-            tasks.spawn(serve_requests(conn.clone(), events.clone()));
+            tasks.spawn(serve_requests(conn.clone(), session_ctx.events.clone()));
             // 읽기와 쓰기를 따로 돌린다. 프레임 읽기는 select!로 중간에 끊으면 안 되기 때문이다.
-            tasks.spawn(read_control(stream.recv, handle, events.clone()));
+            tasks.spawn(read_control(
+                stream.recv,
+                handle,
+                session_ctx.events.clone(),
+            ));
             tasks.spawn(write_control(stream.send, control_rx));
         }
         Err(e) => warn!("핸드셰이크 실패: {e}"),
