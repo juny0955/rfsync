@@ -32,7 +32,6 @@ pub(crate) fn spawn_watcher(
         rfsync_storage::get_root(&conn, root.id)?.ok_or(EngineError::RootNotFound(root.id))?;
 
     std::thread::spawn(move || {
-        // 신호가 이미 쌓여 있으면(Full) 받는 쪽이 곧 최신 상태를 읽으므로 또 쌓지 않는다.
         let notify = || changed.send(share_id).is_ok();
         if let Err(e) = watch(conn, root, me, notify) {
             error!("폴더 감시가 멈췄습니다: {e}");

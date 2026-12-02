@@ -28,6 +28,8 @@ use crate::{
 
 pub(crate) use self::state::RootState;
 
+const LOCAL_CHANGED_BUF_LEN: usize = 1024;
+
 /// 세션 이벤트와 내 폴더의 변화를 받아 내 파일 목록을 상대와 맞추는 상태.
 pub(crate) struct Coordinator {
     pub me: DeviceId,
@@ -64,6 +66,8 @@ impl Coordinator {
     }
 
     pub(crate) async fn run(mut self, mut inbox: Inbox) {
+        let mut local_changed_buf = Vec::with_capacity(LOCAL_CHANGED_BUF_LEN);
+
         loop {
             let changed = tokio::select! {
                 event = inbox.events.recv() => {
@@ -81,8 +85,16 @@ impl Coordinator {
                         },
                     }
                 }
-                // 신호 올때마다 DB Read
-                Some(share_id) = inbox.local_changed.recv() => self.on_local_changed(share_id).await,
+                1.. = inbox.local_changed.recv_many(&mut local_changed_buf, LOCAL_CHANGED_BUF_LEN) => {
+                    let share_set = local_changed_buf.drain(..).collect::<HashSet<_>>();
+
+                    let mut changed = false;
+                    for share in share_set {
+                        changed |= self.on_local_changed(share).await
+                    }
+
+                    changed
+                }
                 Some(()) = inbox.root_added.recv() => self.on_root_added().await
             };
 
@@ -194,13 +206,12 @@ impl Coordinator {
 
     /// 내 폴더가 바뀌었다. DB에서 목록을 다시 읽어 직전 목록과 비교하고, 바뀐 항목을 연결된 상대 모두에게 보낸다.
     async fn on_local_changed(&mut self, share_id: ShareId) -> bool {
-        let db_path: PathBuf = self.db_path.clone();
-
         let state = match self.roots.get_mut(&share_id) {
             Some(state) => state,
             None => return false,
         };
 
+        let db_path = self.db_path.clone();
         let root_id = state.root.id;
         let new_index = match blocking(move || load_index(&db_path, root_id)).await {
             Ok(new_index) => new_index,
