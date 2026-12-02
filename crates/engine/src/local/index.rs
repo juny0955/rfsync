@@ -6,7 +6,7 @@ use std::{
 use rfsync_protocol::{Entry, VersionVector};
 use rfsync_storage::DbConnection;
 
-use crate::error::EngineError;
+use crate::{error::EngineError, local::db::hash_from_hex};
 
 pub fn build_index(conn: &DbConnection, root_id: i64) -> Result<Vec<Entry>, EngineError> {
     let folders = rfsync_storage::get_folders_by_root_id(conn, root_id)?;
@@ -54,30 +54,9 @@ pub(crate) fn load_index(db_path: &Path, root_id: i64) -> Result<Vec<Entry>, Eng
     build_index(&conn, root.id)
 }
 
-fn hash_from_hex(hex: &str) -> Result<[u8; 32], EngineError> {
-    let hash =
-        blake3::Hash::from_hex(hex).map_err(|_| EngineError::InvalidHash(hex.to_string()))?;
-
-    Ok(*hash.as_bytes())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn 올바른_hex는_32바이트로_바뀐다() {
-        let hex = "00".repeat(31) + "ff"; // 00 31번 + ff
-        let bytes = hash_from_hex(&hex).unwrap();
-        assert_eq!(bytes[0], 0);
-        assert_eq!(bytes[31], 255);
-    }
-
-    #[test]
-    fn 길이가_틀리거나_hex가_아니면_에러() {
-        assert!(hash_from_hex("abc").is_err()); // 너무 짧음
-        assert!(hash_from_hex(&"zz".repeat(32)).is_err()); // 64글자지만 hex가 아님
-    }
 
     /// 스캔 대상 폴더와 DB를 서로 다른 임시 폴더에 두고 루트를 등록한다.
     /// DB가 스캔 대상 안에 있으면 DB 파일이 목록에 끼어들기 때문이다.

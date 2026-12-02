@@ -13,12 +13,13 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-use super::{
-    blocking,
-    path::resolve_in_root,
-    pending::{clear_pending, record_pending},
+use super::{blocking, path::resolve_in_root};
+use crate::{
+    error::EngineError,
+    local::{LocalRoot, clear_pending, record_pending},
+    peer::PeerHandle,
+    plan::matches_entry,
 };
-use crate::{error::EngineError, local::LocalRoot, peer::PeerHandle, plan::matches_entry};
 
 /// 내게 없는 파일(`missing`)과 상대가 더 최신인 파일(`updated`)을 상대에게서 하나씩 받아 온다.
 /// `updated`는 비교할 때의 내 파일(짝의 해시)이 그대로일 때만 덮어쓴다. 한 파일이 실패해도 나머지는 계속 받는다.

@@ -9,10 +9,11 @@ use std::{
 use rfsync_protocol::Entry;
 use tracing::{debug, info, warn};
 
-use super::{
-    blocking, path::resolve_in_root, pending::record_pending, receive::clear_pending_logged,
+use super::{blocking, path::resolve_in_root, receive::clear_pending_logged};
+use crate::{
+    error::EngineError,
+    local::{LocalRoot, record_pending},
 };
-use crate::{error::EngineError, local::LocalRoot};
 
 /// 상대가 지운 파일을 내 폴더에서 지운다. 내용이 목록의 해시와 같은 파일만 지우며, 한 파일이 실패해도 나머지는 계속한다.
 ///

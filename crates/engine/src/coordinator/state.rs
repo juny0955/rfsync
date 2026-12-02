@@ -6,8 +6,8 @@ use rfsync_protocol::{DeviceId, Entry};
 use tracing::{info, warn};
 
 use crate::{
-    actions::{blocking, merge_versions, spawn_transfers},
-    local::{LocalRoot, load_index},
+    actions::{blocking, spawn_transfers},
+    local::{LocalRoot, load_index, merge_versions},
     peer::PeerHandle,
     plan::SyncPlan,
 };
