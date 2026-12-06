@@ -1,5 +1,5 @@
 use super::*;
-use crate::{File, get_files_by_root_id, insert_file, insert_root, open};
+use crate::{insert_root, open};
 use std::error::Error;
 use std::path::Path;
 
@@ -75,80 +75,6 @@ fn 선택한_루트에서_경로로_폴더를_조회한다() -> Result<(), Box<d
     assert!(get_folder_by_path(&conn, first_root, "missing")?.is_none());
     assert!(get_folder_by_path(&conn, second_root, "")?.is_none());
     assert!(get_folder_by_path(&conn, -1, "docs")?.is_none());
-    Ok(())
-}
-
-#[test]
-fn 폴더와_그_파일은_삭제하고_다른_폴더는_남겨둔다() -> Result<(), Box<dyn Error>> {
-    let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
-    let folder_id = insert_folder(&conn, root_id, "photos")?;
-    let nested_id = insert_folder(&conn, root_id, "photos/trip")?;
-    for id in [folder_id, nested_id] {
-        insert_file(
-            &conn,
-            &File {
-                id: 0,
-                folder_id: id,
-                name: "photo".into(),
-                size: 1,
-                hash: "a".repeat(64),
-                modified_secs: 0,
-                modified_nanos: 0,
-                deleted: false,
-                version: Vec::new(),
-            },
-        )?;
-    }
-
-    assert!(delete_folder_by_id(&conn, folder_id)?);
-
-    let folders = get_folders_by_root_id(&conn, root_id)?;
-    assert_eq!(folders.len(), 1);
-    assert_eq!(folders[0].id, nested_id);
-    let files = get_files_by_root_id(&conn, root_id)?;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].folder_id, nested_id);
-    Ok(())
-}
-
-#[test]
-fn 폴더가_없으면_거짓을_반환한다() -> Result<(), Box<dyn Error>> {
-    let conn = open(Path::new(":memory:"))?;
-
-    assert!(!delete_folder_by_id(&conn, 42)?);
-    Ok(())
-}
-
-#[test]
-fn 폴더_삭제를_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Error>> {
-    let mut conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
-    let folder_id = insert_folder(&conn, root_id, "photos")?;
-    insert_file(
-        &conn,
-        &File {
-            id: 0,
-            folder_id,
-            name: "photo".into(),
-            size: 1,
-            hash: "a".repeat(64),
-            modified_secs: 0,
-            modified_nanos: 0,
-            deleted: false,
-            version: Vec::new(),
-        },
-    )?;
-
-    let tx = conn.transaction()?;
-    assert!(delete_folder_by_id(&tx, folder_id)?);
-    tx.rollback()?;
-
-    assert_eq!(get_folders_by_root_id(&conn, root_id)?[0].id, folder_id);
-    assert_eq!(
-        get_files_by_root_id(&conn, root_id)?[0].folder_id,
-        folder_id
-    );
     Ok(())
 }
 

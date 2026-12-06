@@ -12,6 +12,7 @@ pub struct File {
     pub modified_nanos: u32,
     pub deleted: bool,
     pub version: Vec<u8>,
+    pub seq: i64,
 }
 
 pub fn insert_file(conn: &Connection, file: &File) -> Result<i64, StorageError> {
@@ -25,9 +26,10 @@ pub fn insert_file(conn: &Connection, file: &File) -> Result<i64, StorageError> 
             modified_secs,
             modified_nanos,
             deleted,
-            version
+            version,
+            seq
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             file.folder_id,
             &file.name,
@@ -36,7 +38,8 @@ pub fn insert_file(conn: &Connection, file: &File) -> Result<i64, StorageError> 
             file.modified_secs,
             file.modified_nanos,
             file.deleted,
-            file.version
+            file.version,
+            next_seq(conn)?
         ],
     )?;
 
@@ -114,12 +117,6 @@ pub fn get_file_by_folder_and_name(
     Ok(file)
 }
 
-pub fn delete_file_by_id(conn: &Connection, file_id: i64) -> Result<bool, StorageError> {
-    let deleted = conn.execute("DELETE FROM files WHERE id = ?1", [file_id])?;
-
-    Ok(deleted > 0)
-}
-
 /// 파일을 삭제 표시하면서 버전도 함께 바꾼다. 삭제도 한 번의 변경이므로 버전이 따라가야 한다.
 pub fn mark_file_deleted(
     conn: &Connection,
@@ -127,8 +124,8 @@ pub fn mark_file_deleted(
     version: &[u8],
 ) -> Result<bool, StorageError> {
     let deleted = conn.execute(
-        "UPDATE files SET deleted = 1, version = ?1 WHERE id = ?2",
-        params![version, file_id],
+        "UPDATE files SET deleted = 1, version = ?1, seq = ?2 WHERE id = ?3",
+        params![version, next_seq(conn)?, file_id],
     )?;
 
     Ok(deleted > 0)
@@ -145,8 +142,9 @@ pub fn update_file(conn: &Connection, file: &File) -> Result<bool, StorageError>
                 modified_secs = ?5,
                 modified_nanos = ?6,
                 deleted = ?7,
-                version = ?8
-            WHERE id = ?9
+                version = ?8,
+                seq = ?9
+            WHERE id = ?10
         ",
         params![
             file.folder_id,
@@ -157,11 +155,24 @@ pub fn update_file(conn: &Connection, file: &File) -> Result<bool, StorageError>
             file.modified_nanos,
             file.deleted,
             file.version,
+            next_seq(conn)?,
             file.id,
         ],
     )?;
 
     Ok(updated > 0)
+}
+
+fn next_seq(conn: &Connection) -> Result<i64, StorageError> {
+    let next_seq = conn.query_one(
+        "
+        UPDATE file_seq SET seq = seq + 1 WHERE id = 1 RETURNING seq
+        ",
+        [],
+        |row| row.get(0),
+    )?;
+
+    Ok(next_seq)
 }
 
 // SELECT 컬럼 목록. row_to_file의 인덱스 순서와 맞아야 한다.
@@ -174,7 +185,8 @@ const FILE_COLUMNS: &str = "
     files.modified_secs,
     files.modified_nanos,
     files.deleted,
-    files.version";
+    files.version,
+    files.seq";
 
 const FILES_JOIN_FOLDERS: &str = "
     FROM files
@@ -191,6 +203,7 @@ fn row_to_file(row: &rusqlite::Row<'_>) -> rusqlite::Result<File> {
         modified_nanos: row.get(6)?,
         deleted: row.get(7)?,
         version: row.get(8)?,
+        seq: row.get(9)?,
     })
 }
 

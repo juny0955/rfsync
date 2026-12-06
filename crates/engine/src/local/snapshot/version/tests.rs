@@ -27,6 +27,7 @@ fn stored(hash_char: &str, deleted: bool, version: &VersionVector) -> File {
         modified_nanos: 0,
         deleted,
         version: version.to_bytes().unwrap(),
+        seq: 1,
     }
 }
 

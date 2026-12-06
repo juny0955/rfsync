@@ -73,12 +73,6 @@ pub fn get_folder_by_path(
     Ok(folder)
 }
 
-pub fn delete_folder_by_id(conn: &Connection, folder_id: i64) -> Result<bool, StorageError> {
-    let deleted = conn.execute("DELETE FROM folders WHERE id = ?1", [folder_id])?;
-
-    Ok(deleted > 0)
-}
-
 // SELECT 컬럼 목록. row_to_folder의 인덱스 순서와 맞아야 한다.
 const FOLDER_COLUMNS: &str = "id, root_id, relative_path";
 

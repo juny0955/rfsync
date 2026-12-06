@@ -14,6 +14,7 @@ fn sample_file(folder_id: i64) -> File {
         modified_nanos: 456,
         deleted: false,
         version: Vec::new(),
+        seq: 1,
     }
 }
 
@@ -223,49 +224,6 @@ fn 선택한_파일만_삭제로_표시하고_그_버전만_갱신한다() -> Re
 }
 
 #[test]
-fn 선택한_파일만_삭제한다() -> Result<(), Box<dyn Error>> {
-    let conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
-    let folder_id = insert_folder(&conn, root_id, "")?;
-    let file_id = insert_file(&conn, &sample_file(folder_id))?;
-    let mut other = sample_file(folder_id);
-    other.name = "other.txt".into();
-    let other_id = insert_file(&conn, &other)?;
-
-    assert!(delete_file_by_id(&conn, file_id)?);
-
-    let files = get_files_by_root_id(&conn, root_id)?;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].id, other_id);
-    Ok(())
-}
-
-#[test]
-fn 파일이_없으면_거짓을_반환한다() -> Result<(), Box<dyn Error>> {
-    let conn = open(Path::new(":memory:"))?;
-
-    assert!(!delete_file_by_id(&conn, 42)?);
-    Ok(())
-}
-
-#[test]
-fn 파일_삭제를_트랜잭션으로_되돌린다() -> Result<(), Box<dyn Error>> {
-    let mut conn = open(Path::new(":memory:"))?;
-    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
-    let folder_id = insert_folder(&conn, root_id, "")?;
-    let file_id = insert_file(&conn, &sample_file(folder_id))?;
-
-    let tx = conn.transaction()?;
-    assert!(delete_file_by_id(&tx, file_id)?);
-    tx.rollback()?;
-
-    let files = get_files_by_root_id(&conn, root_id)?;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].id, file_id);
-    Ok(())
-}
-
-#[test]
 fn 선택한_루트의_파일만_조회한다() -> Result<(), Box<dyn Error>> {
     let conn = open(Path::new(":memory:"))?;
     let root_id = insert_root(&conn, "/example", [0u8; 16])?;
@@ -378,6 +336,7 @@ fn 루트와_폴더와_이름이_모두_일치하는_파일만_찾는다() -> Re
         modified_nanos: 456,
         deleted: false,
         version: Vec::new(),
+        seq: 1,
     };
     let id = insert_file(&conn, &file)?;
     file.folder_id = other_folder;
@@ -430,6 +389,7 @@ fn 요청한_폴더의_파일만_반환한다() -> Result<(), Box<dyn Error>> {
         modified_nanos: 456,
         deleted: false,
         version: Vec::new(),
+        seq: 1,
     };
     let first_id = insert_file(&conn, &file)?;
     file.folder_id = second;
@@ -475,10 +435,60 @@ fn 폴더_id가_비었거나_없으면_파일을_반환하지_않는다() -> Res
             modified_nanos: 456,
             deleted: false,
             version: Vec::new(),
+            seq: 1,
         },
     )?;
 
     assert!(get_files_in_folder_ids(&conn, &[])?.is_empty());
     assert!(get_files_in_folder_ids(&conn, &[-1])?.is_empty());
+    Ok(())
+}
+
+fn seq_of(conn: &Connection, root_id: i64, file_id: i64) -> Result<i64, Box<dyn Error>> {
+    let files = get_files_by_root_id(conn, root_id)?;
+    let file = files.iter().find(|f| f.id == file_id).ok_or("missing")?;
+    Ok(file.seq)
+}
+
+#[test]
+fn 파일을_쓸_때마다_넘겨준_값과_상관없이_더_큰_순번을_받는다() -> Result<(), Box<dyn Error>> {
+    let conn = open(Path::new(":memory:"))?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
+    let folder_id = insert_folder(&conn, root_id, "")?;
+    // 쓰기 함수는 File.seq를 보지 않는다. 엉뚱한 값을 넣어도 storage가 번호를 정한다.
+    let mut first = sample_file(folder_id);
+    first.seq = 999;
+    first.id = insert_file(&conn, &first)?;
+    let mut second = sample_file(folder_id);
+    second.name = "other.txt".into();
+    second.seq = 999;
+    second.id = insert_file(&conn, &second)?;
+
+    assert_eq!(seq_of(&conn, root_id, first.id)?, 1);
+    assert_eq!(seq_of(&conn, root_id, second.id)?, 2);
+
+    // 읽은 값을 그대로 다시 써도 옛 번호가 남지 않는다.
+    first.seq = seq_of(&conn, root_id, first.id)?;
+    first.size = 7;
+    assert!(update_file(&conn, &first)?);
+    assert_eq!(seq_of(&conn, root_id, first.id)?, 3);
+
+    assert!(mark_file_deleted(&conn, second.id, &[1])?);
+    assert_eq!(seq_of(&conn, root_id, second.id)?, 4);
+    Ok(())
+}
+
+#[test]
+fn 쓰기를_되돌리면_받은_순번도_되돌린다() -> Result<(), Box<dyn Error>> {
+    let mut conn = open(Path::new(":memory:"))?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
+    let folder_id = insert_folder(&conn, root_id, "")?;
+
+    let tx = conn.transaction()?;
+    insert_file(&tx, &sample_file(folder_id))?;
+    tx.rollback()?;
+    let file_id = insert_file(&conn, &sample_file(folder_id))?;
+
+    assert_eq!(seq_of(&conn, root_id, file_id)?, 1);
     Ok(())
 }
