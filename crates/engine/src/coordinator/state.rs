@@ -16,13 +16,15 @@ pub(crate) struct RootState {
     pub root: LocalRoot,
     pub index: Vec<Entry>,
     pub peers: Vec<PeerHandle>,
+    pub last_seq: i64,
 }
 
 impl RootState {
-    pub fn new(root: LocalRoot, index: Vec<Entry>) -> Self {
+    pub fn new(root: LocalRoot, index: Vec<Entry>, last_seq: i64) -> Self {
         Self {
             root,
             index,
+            last_seq,
             peers: Vec::new(),
         }
     }
@@ -51,10 +53,11 @@ impl RootState {
 
         let path = db_path.to_path_buf();
         let root_id = self.root.id;
+        let _last_seq = self.last_seq;
         let result = blocking(move || {
             let merged = merge_versions(&path, root_id, &merge)?;
             let index = if merged > 0 {
-                Some(load_index(&path, root_id)?)
+                Some(load_index(&path, root_id, 0)?)
             } else {
                 None
             };
@@ -64,9 +67,10 @@ impl RootState {
         .await;
 
         match result {
-            Ok((merged, Some(new_index))) => {
+            Ok((merged, Some((last_seq, new_index)))) => {
                 info!("내용이 같은 파일 {merged}개의 버전을 합쳤습니다");
                 self.index = new_index;
+                self.last_seq = last_seq;
                 true
             }
             Ok((_, None)) => false,

@@ -22,7 +22,7 @@ async fn request(root: Option<PathBuf>, requested: ShareId, path: &str) -> Optio
                 path,
                 share_id: share(),
             };
-            HashMap::from([(share(), RootState::new(root, Vec::new()))])
+            HashMap::from([(share(), RootState::new(root, Vec::new(), 0))])
         })
         .unwrap_or_default();
     let coordinator = Coordinator::new(
@@ -115,7 +115,7 @@ fn coordinator_with(index: Vec<Entry>) -> Coordinator {
     };
     Coordinator::new(
         DeviceId::from_cert(b"test"),
-        HashMap::from([(share(), RootState::new(root, index))]),
+        HashMap::from([(share(), RootState::new(root, index, 0))]),
         PathBuf::new(),
         index_tx,
         local_signal,
@@ -300,7 +300,7 @@ async fn 쌓인_신호를_합쳐도_다른_share의_변경을_빠뜨리지_않�
             (&peer_b, &mut share_b)
         };
         *slot = Some(root.share_id);
-        let mut state = RootState::new(root.clone(), Vec::new());
+        let mut state = RootState::new(root.clone(), Vec::new(), 0);
         state.add_peer(peer.handle.clone());
         roots.insert(root.share_id, state);
     }

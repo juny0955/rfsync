@@ -181,20 +181,20 @@ impl Coordinator {
         };
 
         let mut added = false;
-        for (root, index) in new_roots {
-            added |= self.start_root(root, index);
+        for (root, index, last_seq) in new_roots {
+            added |= self.start_root(root, index, last_seq);
         }
 
         added
     }
 
     /// 새 루트의 watcher를 띄우고 등록한다
-    fn start_root(&mut self, root: LocalRoot, index: Vec<Entry>) -> bool {
+    fn start_root(&mut self, root: LocalRoot, index: Vec<Entry>, last_seq: i64) -> bool {
         match spawn_watcher(&self.db_path, &root, self.local_signal.clone(), self.me) {
             Ok(()) => {
                 info!("새로운 루트를 감시합니다: {}", root.path.display());
                 self.roots
-                    .insert(root.share_id, RootState::new(root, index));
+                    .insert(root.share_id, RootState::new(root, index, last_seq));
                 true
             }
             Err(e) => {
@@ -213,13 +213,15 @@ impl Coordinator {
 
         let db_path = self.db_path.clone();
         let root_id = state.root.id;
-        let new_index = match blocking(move || load_index(&db_path, root_id)).await {
-            Ok(new_index) => new_index,
+        let _last_seq = state.last_seq;
+        let (seq, new_index) = match blocking(move || load_index(&db_path, root_id, 0)).await {
+            Ok(new) => new,
             Err(e) => {
                 warn!("바뀐 파일 목록을 읽지 못했습니다: {e}");
                 return false;
             }
         };
+        state.last_seq = seq;
 
         let changed = changed_entries(&state.index, &new_index);
         state.index = new_index;
@@ -259,7 +261,7 @@ pub(crate) fn indexes_by_share(
 fn load_new_roots(
     db_path: &Path,
     known: &HashSet<ShareId>,
-) -> Result<Vec<(LocalRoot, Vec<Entry>)>, EngineError> {
+) -> Result<Vec<(LocalRoot, Vec<Entry>, i64)>, EngineError> {
     let local_roots = all_roots(db_path)?;
 
     let mut new_roots = Vec::new();
@@ -268,15 +270,15 @@ fn load_new_roots(
             continue;
         }
 
-        let index = match load_index(db_path, local.id) {
-            Ok(index) => index,
+        let (last_seq, index) = match load_index(db_path, local.id, 0) {
+            Ok(new) => new,
             Err(e) => {
                 warn!("새로운 루트 추가 실패: {} {e}", local.id);
                 continue;
             }
         };
 
-        new_roots.push((local, index));
+        new_roots.push((local, index, last_seq));
     }
 
     Ok(new_roots)
