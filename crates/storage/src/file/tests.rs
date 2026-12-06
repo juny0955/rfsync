@@ -492,3 +492,51 @@ fn 쓰기를_되돌리면_받은_순번도_되돌린다() -> Result<(), Box<dyn 
     assert_eq!(seq_of(&conn, root_id, file_id)?, 1);
     Ok(())
 }
+
+#[test]
+fn 순번_뒤에_쓰인_그_루트의_파일만_폴더_경로와_함께_반환한다() -> Result<(), Box<dyn Error>> {
+    let conn = open(Path::new(":memory:"))?;
+    let root_id = insert_root(&conn, "/example", [0u8; 16])?;
+    let other_root_id = insert_root(&conn, "/other", [1u8; 16])?;
+    let top = insert_folder(&conn, root_id, "")?;
+    let docs = insert_folder(&conn, root_id, "docs")?;
+    let other_top = insert_folder(&conn, other_root_id, "")?;
+
+    let mut first = sample_file(top);
+    first.id = insert_file(&conn, &first)?; // seq 1
+    let second = insert_file(&conn, &sample_file(docs))?; // seq 2
+    insert_file(&conn, &sample_file(other_top))?; // seq 3, 다른 루트
+    first.size = 7;
+    update_file(&conn, &first)?; // seq 4
+
+    let mut changed: Vec<(String, i64, i64)> = get_files_after_seq(&conn, root_id, 1)?
+        .into_iter()
+        .map(|(folder, file)| (folder, file.id, file.seq))
+        .collect();
+    changed.sort_by_key(|(_, _, seq)| *seq);
+
+    // seq 1의 옛 기록은 4로 바뀌었고, 다른 루트의 seq 3은 빠진다.
+    assert_eq!(
+        changed,
+        [("docs".to_owned(), second, 2), (String::new(), first.id, 4)]
+    );
+    assert!(get_files_after_seq(&conn, root_id, 4)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn 순번_뒤_파일_조회는_순번_인덱스로_바뀐_행부터_찾는다() -> Result<(), Box<dyn Error>> {
+    let conn = open(Path::new(":memory:"))?;
+    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", files_after_seq_sql()))?;
+    // 4번째 열이 단계 설명이다. 그냥 JOIN이면 SQLite가 folders(root_id)부터 찾아
+    // 루트의 파일을 전부 훑는다. 첫 단계가 files를 seq 범위로 찾아야 한다.
+    let plan: Vec<String> = stmt
+        .query_map(params![1, 0], |row| row.get(3))?
+        .collect::<Result<_, _>>()?;
+
+    assert!(
+        plan[0].starts_with("SEARCH files USING") && plan[0].contains("(seq>?)"),
+        "{plan:?}"
+    );
+    Ok(())
+}

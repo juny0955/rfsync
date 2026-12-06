@@ -11,8 +11,8 @@ mod sync_pending;
 
 pub use devices::{Device, list_devices, upsert_device};
 pub use file::{
-    File, get_file_by_folder_and_name, get_file_by_folder_id_and_name, get_files_by_root_id,
-    get_files_in_folder_ids, insert_file, mark_file_deleted, update_file,
+    File, get_file_by_folder_and_name, get_file_by_folder_id_and_name, get_files_after_seq,
+    get_files_by_root_id, get_files_in_folder_ids, insert_file, mark_file_deleted, update_file,
 };
 pub use folder::{
     Folder, get_folder_by_path, get_folders_by_root_id, get_folders_with_under_path, insert_folder,

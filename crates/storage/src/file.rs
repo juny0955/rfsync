@@ -73,6 +73,33 @@ pub fn get_files_in_folder_ids(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// 인자로 넘어온 seq의 이후 files만 조회 + folder 경로
+pub fn get_files_after_seq(
+    conn: &Connection,
+    root_id: i64,
+    seq: i64,
+) -> Result<Vec<(String, File)>, StorageError> {
+    let mut stmt = conn.prepare(&files_after_seq_sql())?;
+
+    let rows = stmt.query_map(params![root_id, seq], |row| {
+        Ok((row.get(10)?, row_to_file(row)?))
+    })?;
+
+    Ok(rows.collect::<Result<Vec<(_, _), _>, _>>()?)
+}
+
+// 실행 계획 테스트가 같은 SQL을 검사할 수 있도록 따로 둔다.
+fn files_after_seq_sql() -> String {
+    format!(
+        "SELECT {FILE_COLUMNS}, folders.relative_path
+        FROM files CROSS JOIN folders
+            ON folders.id = files.folder_id
+        WHERE folders.root_id = ?1
+            AND files.seq > ?2
+        "
+    )
+}
+
 pub fn get_file_by_folder_id_and_name(
     conn: &Connection,
     root_id: i64,
