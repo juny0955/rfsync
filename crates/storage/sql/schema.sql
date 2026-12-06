@@ -1,3 +1,11 @@
+CREATE TABLE file_seq (
+    id              INTEGER NOT NULL DEFAULT 1 PRIMARY KEY
+                    CHECK ( id = 1 ),
+    seq             INTEGER NOT NULL
+                    CHECK ( seq >= 0 )
+) STRICT;
+INSERT INTO file_seq (seq) VALUES (0);
+
 CREATE TABLE devices (
     id              INTEGER PRIMARY KEY,
     cert_der        BLOB NOT NULL UNIQUE,
@@ -35,8 +43,10 @@ CREATE TABLE files (
     deleted         INTEGER NOT NULL DEFAULT 0
                     CHECK ( deleted IN (0, 1) ),
     version         BLOB NOT NULL,
+    seq             INTEGER NOT NULL,
 
-    UNIQUE (folder_id, name)
+    UNIQUE (folder_id, name),
+    UNIQUE (seq)
 ) STRICT;
 
 CREATE TABLE sync_pending (
