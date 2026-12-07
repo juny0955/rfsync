@@ -5,12 +5,18 @@ use rfsync_storage::DbConnection;
 
 use crate::{error::EngineError, local::db::hash_from_hex};
 
-/// 반환 (last_seq, Vec<Entry>)
+/// last_seq = 읽은 행 중 가장 큰 seq
+/// 읽은 행이없으면 받은 값 그대로
+pub(crate) struct IndexRead {
+    pub entries: Vec<Entry>,
+    pub last_seq: i64,
+}
+
 pub fn build_index(
     conn: &DbConnection,
     root_id: i64,
     mut last_seq: i64,
-) -> Result<(i64, Vec<Entry>), EngineError> {
+) -> Result<IndexRead, EngineError> {
     let files = rfsync_storage::get_files_after_seq(conn, root_id, last_seq)?;
 
     let mut entries = Vec::new();
@@ -37,7 +43,7 @@ pub fn build_index(
     }
 
     entries.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok((last_seq, entries))
+    Ok(IndexRead { entries, last_seq })
 }
 
 /// 루트의 파일 목록을 만든다. 루트가 없으면 빈 목록이다.
@@ -47,7 +53,7 @@ pub(crate) fn load_index(
     db_path: &Path,
     root_id: i64,
     last_seq: i64,
-) -> Result<(i64, Vec<Entry>), EngineError> {
+) -> Result<IndexRead, EngineError> {
     let conn = rfsync_storage::open(db_path)?;
     let root =
         rfsync_storage::get_root(&conn, root_id)?.ok_or(EngineError::RootNotFound(root_id))?;
@@ -86,15 +92,15 @@ mod tests {
     fn 저장된_파일이_경로와_크기와_해시를_가진_entry가_된다() {
         let (_root, _db, conn, root_id) = register(&[("a.txt", "hello"), ("sub/b.txt", "world!")]);
 
-        let (_seq, entries) = build_index(&conn, root_id, 0).unwrap();
+        let index = build_index(&conn, root_id, 0).unwrap();
 
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].path, "a.txt");
-        assert_eq!(entries[0].size, 5);
-        assert_eq!(entries[0].hash, *blake3::hash(b"hello").as_bytes());
-        assert_eq!(entries[1].path, "sub/b.txt");
-        assert_eq!(entries[1].size, 6);
-        assert_eq!(entries[1].hash, *blake3::hash(b"world!").as_bytes());
+        assert_eq!(index.entries.len(), 2);
+        assert_eq!(index.entries[0].path, "a.txt");
+        assert_eq!(index.entries[0].size, 5);
+        assert_eq!(index.entries[0].hash, *blake3::hash(b"hello").as_bytes());
+        assert_eq!(index.entries[1].path, "sub/b.txt");
+        assert_eq!(index.entries[1].size, 6);
+        assert_eq!(index.entries[1].hash, *blake3::hash(b"world!").as_bytes());
     }
 
     #[test]
@@ -107,15 +113,16 @@ mod tests {
             .unwrap();
         rfsync_storage::mark_file_deleted(&conn, gone.id, &gone.version).unwrap();
 
-        let (_seq, entries) = build_index(&conn, root_id, 0).unwrap();
+        let index = build_index(&conn, root_id, 0).unwrap();
 
-        let flags: Vec<(&str, bool)> = entries
+        let flags: Vec<(&str, bool)> = index
+            .entries
             .iter()
             .map(|entry| (entry.path.as_str(), entry.deleted))
             .collect();
         assert_eq!(flags, [("gone.txt", true), ("keep.txt", false)]);
         // 삭제 기록에도 지우기 직전 내용의 해시가 남아 있다.
-        assert_eq!(entries[0].hash, *blake3::hash(b"2").as_bytes());
+        assert_eq!(index.entries[0].hash, *blake3::hash(b"2").as_bytes());
     }
 
     #[test]
@@ -132,14 +139,14 @@ mod tests {
         file.version = stored.to_bytes().unwrap();
         rfsync_storage::update_file(&conn, &file).unwrap();
 
-        let (_seq, entries) = build_index(&conn, root_id, 0).unwrap();
+        let index = build_index(&conn, root_id, 0).unwrap();
 
-        assert_eq!(entries[0].path, "a.txt");
-        assert_eq!(entries[0].version, stored);
+        assert_eq!(index.entries[0].path, "a.txt");
+        assert_eq!(index.entries[0].version, stored);
         // 버전을 바꾸지 않은 파일은 처음 등록 때의 `{나: 1}` 그대로다.
         let mut registered = VersionVector::default();
         registered.bump(crate::DeviceId::from_cert(b"test"));
-        assert_eq!(entries[1].version, registered);
+        assert_eq!(index.entries[1].version, registered);
     }
 
     #[test]
@@ -158,10 +165,10 @@ mod tests {
     fn 깊은_폴더의_파일도_슬래시로_이어진_경로가_된다() {
         let (_root, _db, conn, root_id) = register(&[("x/y/z.txt", "deep")]);
 
-        let (_seq, entries) = build_index(&conn, root_id, 0).unwrap();
+        let index = build_index(&conn, root_id, 0).unwrap();
 
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].path, "x/y/z.txt");
+        assert_eq!(index.entries.len(), 1);
+        assert_eq!(index.entries[0].path, "x/y/z.txt");
     }
 
     #[test]
@@ -175,7 +182,7 @@ mod tests {
 
         let paths: Vec<String> = build_index(&conn, root_id, 0)
             .unwrap()
-            .1
+            .entries
             .into_iter()
             .map(|entry| entry.path)
             .collect();
@@ -190,7 +197,10 @@ mod tests {
     fn 파일이_없는_루트는_빈_index가_된다() {
         let (_root, _db, conn, root_id) = register(&[]);
 
-        assert_eq!(build_index(&conn, root_id, 0).unwrap(), (0, Vec::new()));
+        let index = build_index(&conn, root_id, 0).unwrap();
+
+        assert_eq!(index.entries, Vec::new());
+        assert_eq!(index.last_seq, 0);
     }
 
     #[test]
@@ -204,7 +214,10 @@ mod tests {
                 .unwrap();
         let conn = rfsync_storage::open(&db).unwrap();
 
-        assert_eq!(build_index(&conn, root_id, 0).unwrap(), (0, Vec::new()));
+        let index = build_index(&conn, root_id, 0).unwrap();
+
+        assert_eq!(index.entries, Vec::new());
+        assert_eq!(index.last_seq, 0);
     }
 
     #[test]
@@ -233,8 +246,16 @@ mod tests {
         let loaded = load_index(&db, root_id, 0).unwrap();
 
         let conn = rfsync_storage::open(&db).unwrap();
-        assert_eq!(loaded, build_index(&conn, root_id, 0).unwrap());
-        let paths: Vec<&str> = loaded.1.iter().map(|entry| entry.path.as_str()).collect();
+
+        let index = build_index(&conn, root_id, 0).unwrap();
+
+        assert_eq!(index.entries, loaded.entries);
+        assert_eq!(index.last_seq, loaded.last_seq);
+        let paths: Vec<&str> = loaded
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect();
         assert_eq!(paths, ["a.txt", "sub/b.txt"]);
     }
 
@@ -247,18 +268,19 @@ mod tests {
         file.size = 9;
         rfsync_storage::update_file(&conn, &file).unwrap(); // 등록 때 1, 2를 받았고 이 갱신이 3
 
-        let (seq, entries) = build_index(&conn, root_id, 0).unwrap();
+        let index = build_index(&conn, root_id, 0).unwrap();
 
-        assert_eq!(seq, 3);
-        assert_eq!(entries.len(), 2);
+        assert_eq!(index.last_seq, 3);
+        assert_eq!(index.entries.len(), 2);
     }
 
     #[test]
     fn 책갈피_뒤에_바뀐_파일만_읽고_없으면_책갈피를_그대로_돌려준다() {
         let (_root, _db, conn, root_id) = register(&[("a.txt", "1"), ("b.txt", "2")]);
-        let (seq, _) = build_index(&conn, root_id, 0).unwrap();
+        let index = build_index(&conn, root_id, 0).unwrap();
 
-        assert_eq!(build_index(&conn, root_id, seq).unwrap(), (seq, Vec::new()));
+        assert_eq!(index.entries.len(), 2);
+        assert_eq!(index.last_seq, 2);
 
         let mut file = rfsync_storage::get_files_by_root_id(&conn, root_id)
             .unwrap()
@@ -268,10 +290,14 @@ mod tests {
         file.size = 9;
         rfsync_storage::update_file(&conn, &file).unwrap();
 
-        let (next, changed) = build_index(&conn, root_id, seq).unwrap();
-        let paths: Vec<&str> = changed.iter().map(|entry| entry.path.as_str()).collect();
+        let changed = build_index(&conn, root_id, index.last_seq).unwrap();
+        let paths: Vec<&str> = changed
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect();
         assert_eq!(paths, ["b.txt"]);
-        assert_eq!(changed[0].size, 9);
-        assert_eq!(next, seq + 1);
+        assert_eq!(changed.entries[0].size, 9);
+        assert_eq!(changed.last_seq, index.last_seq + 1);
     }
 }

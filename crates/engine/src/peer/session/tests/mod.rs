@@ -272,7 +272,7 @@ fn index_message(entries: Vec<Entry>) -> Message {
 fn daemon_shares(db_path: &Path) -> Result<HashMap<ShareId, Vec<Entry>>, EngineError> {
     crate::local::all_roots(db_path)?
         .into_iter()
-        .map(|root| Ok((root.share_id, load_index(db_path, root.id, 0)?.1)))
+        .map(|root| Ok((root.share_id, load_index(db_path, root.id, 0)?.entries)))
         .collect()
 }
 

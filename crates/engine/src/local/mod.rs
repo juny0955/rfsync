@@ -10,7 +10,7 @@ mod root;
 mod snapshot;
 mod watcher;
 
-pub(crate) use index::load_index;
+pub(crate) use index::{IndexRead, load_index};
 pub(crate) use merge::merge_versions;
 pub(crate) use pending::{clear_pending, record_pending};
 pub(crate) use root::{LocalRoot, all_roots};

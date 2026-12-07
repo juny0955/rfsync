@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use crate::{
     actions::{blocking, serve_file},
     error::EngineError,
-    local::{LocalRoot, all_roots, load_index, spawn_watcher},
+    local::{IndexRead, LocalRoot, all_roots, load_index, spawn_watcher},
     peer::{FileOffer, PeerEvent, PeerHandle, SharedIndex},
     plan::changed_entries,
 };
@@ -181,20 +181,22 @@ impl Coordinator {
         };
 
         let mut added = false;
-        for (root, index, last_seq) in new_roots {
-            added |= self.start_root(root, index, last_seq);
+        for (root, index) in new_roots {
+            added |= self.start_root(root, index);
         }
 
         added
     }
 
     /// 새 루트의 watcher를 띄우고 등록한다
-    fn start_root(&mut self, root: LocalRoot, index: Vec<Entry>, last_seq: i64) -> bool {
+    fn start_root(&mut self, root: LocalRoot, index: IndexRead) -> bool {
         match spawn_watcher(&self.db_path, &root, self.local_signal.clone(), self.me) {
             Ok(()) => {
                 info!("새로운 루트를 감시합니다: {}", root.path.display());
-                self.roots
-                    .insert(root.share_id, RootState::new(root, index, last_seq));
+                self.roots.insert(
+                    root.share_id,
+                    RootState::new(root, index.entries, index.last_seq),
+                );
                 true
             }
             Err(e) => {
@@ -214,17 +216,17 @@ impl Coordinator {
         let db_path = self.db_path.clone();
         let root_id = state.root.id;
         let _last_seq = state.last_seq;
-        let (seq, new_index) = match blocking(move || load_index(&db_path, root_id, 0)).await {
+        let index = match blocking(move || load_index(&db_path, root_id, 0)).await {
             Ok(new) => new,
             Err(e) => {
                 warn!("바뀐 파일 목록을 읽지 못했습니다: {e}");
                 return false;
             }
         };
-        state.last_seq = seq;
+        state.last_seq = index.last_seq;
 
-        let changed = changed_entries(&state.index, &new_index);
-        state.index = new_index;
+        let changed = changed_entries(&state.index, &index.entries);
+        state.index = index.entries;
         if changed.is_empty() {
             return false;
         }
@@ -261,7 +263,7 @@ pub(crate) fn indexes_by_share(
 fn load_new_roots(
     db_path: &Path,
     known: &HashSet<ShareId>,
-) -> Result<Vec<(LocalRoot, Vec<Entry>, i64)>, EngineError> {
+) -> Result<Vec<(LocalRoot, IndexRead)>, EngineError> {
     let local_roots = all_roots(db_path)?;
 
     let mut new_roots = Vec::new();
@@ -270,7 +272,7 @@ fn load_new_roots(
             continue;
         }
 
-        let (last_seq, index) = match load_index(db_path, local.id, 0) {
+        let index = match load_index(db_path, local.id, 0) {
             Ok(new) => new,
             Err(e) => {
                 warn!("새로운 루트 추가 실패: {} {e}", local.id);
@@ -278,7 +280,7 @@ fn load_new_roots(
             }
         };
 
-        new_roots.push((local, index, last_seq));
+        new_roots.push((local, index));
     }
 
     Ok(new_roots)

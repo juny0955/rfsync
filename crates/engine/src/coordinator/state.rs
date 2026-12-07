@@ -67,10 +67,10 @@ impl RootState {
         .await;
 
         match result {
-            Ok((merged, Some((last_seq, new_index)))) => {
+            Ok((merged, Some(index))) => {
                 info!("내용이 같은 파일 {merged}개의 버전을 합쳤습니다");
-                self.index = new_index;
-                self.last_seq = last_seq;
+                self.index = index.entries;
+                self.last_seq = index.last_seq;
                 true
             }
             Ok((_, None)) => false,
