@@ -9,7 +9,7 @@ use tracing::{debug, info, warn};
 
 use self::{compare::compare_index, conflict::lost_conflicts};
 pub(crate) use self::{
-    compare::{changed_entries, matches_entry},
+    compare::matches_entry,
     conflict::{LostConflict, conflict_path},
 };
 

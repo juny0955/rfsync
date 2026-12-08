@@ -119,6 +119,7 @@ fn 부모_폴더가_없는_파일은_거부한다() -> Result<(), Box<dyn Error>
         modified_nanos: 0,
         deleted: false,
         version: Vec::new(),
+        seq: 1,
     };
     let result = calc_diff(&[], &[], &[file]);
     assert!(

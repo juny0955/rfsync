@@ -42,9 +42,12 @@ pub async fn run(
     let mut roots = HashMap::new();
     let local_roots = all_roots(db_path)?;
     for root in &local_roots {
-        let index = load_index(db_path, root.id)?;
+        let index = load_index(db_path, root.id, 0)?;
 
-        roots.insert(root.share_id, RootState::new(root.clone(), index));
+        roots.insert(
+            root.share_id,
+            RootState::new(root.clone(), index.entries, index.last_seq),
+        );
     }
 
     let (events, events_rx) = mpsc::channel(32);

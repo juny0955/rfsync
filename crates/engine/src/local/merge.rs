@@ -3,9 +3,12 @@
 use std::path::Path;
 
 use rfsync_protocol::{Entry, VersionVector};
-use rfsync_storage::{TransactionBehavior, error::StorageError};
+use rfsync_storage::error::StorageError;
 
-use crate::error::EngineError;
+use crate::{
+    error::EngineError,
+    local::db::{begin_write, hash_from_hex, split_parent_and_name},
+};
 
 /// 상대의 항목과 내용·삭제 여부가 같은 내 파일의 버전에 상대의 이력을 합쳐 저장한다. 바꾼 개수를 돌려준다.
 ///
@@ -17,22 +20,18 @@ pub(crate) fn merge_versions(
     entries: &[Entry],
 ) -> Result<usize, EngineError> {
     let mut conn = rfsync_storage::open(db_path)?;
+    let tx = begin_write(&mut conn)?;
 
-    // 읽고 나서 쓰므로 처음부터 쓰기 잠금을 잡는다(감시자와 부딪혀 `database is locked`가 나지 않게).
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(StorageError::from)?;
     let mut merged = 0;
     for entry in entries {
-        let (folder, name) = entry.path.rsplit_once('/').unwrap_or(("", &entry.path));
+        let (folder, name) = split_parent_and_name(&entry.path);
         let Some(mut file) =
             rfsync_storage::get_file_by_folder_and_name(&tx, root_id, folder, name)?
         else {
             continue;
         };
-        if file.deleted != entry.deleted
-            || file.hash != blake3::Hash::from_bytes(entry.hash).to_hex().as_str()
-        {
+
+        if file.deleted != entry.deleted || hash_from_hex(&file.hash)? != entry.hash {
             continue;
         }
 

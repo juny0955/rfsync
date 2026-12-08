@@ -15,9 +15,10 @@
 //!        ├─ plan      무엇을 할지 정하는 순수 계산 (목록 비교, 충돌 승자). I/O 없음
 //!        │
 //!        └─ actions   정한 일을 실제로 한다. 일 하나 = 파일 하나
-//!             │         receive · delete · conflict · serve · merge · pending
+//!             │         receive · delete · conflict · serve
 //!             │
-//!             ├─ local  내 폴더: 루트 등록, 스냅샷(디스크→DB), 감시, 내 목록 읽기
+//!             ├─ local  내 폴더: 루트 등록, 스냅샷(디스크→DB), 감시, 내 목록 읽기,
+//!             │           받은 변경 기록(sync_pending), 버전 합치기. DB 접근은 여기서만 한다
 //!             └─ peer   상대 장치: 신원, 페어링, 세션(QUIC 연결·제어 스트림), 손잡이
 //! ```
 //!

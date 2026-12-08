@@ -76,6 +76,7 @@ pub(super) fn to_storage_file(
         modified_nanos: modified.subsec_nanos(),
         deleted: false,
         version,
+        seq: 0,
     })
 }
 

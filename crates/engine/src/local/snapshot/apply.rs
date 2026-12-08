@@ -5,9 +5,12 @@ use std::{
 
 use rfsync_fs::{FsEntry, FsEntryKind};
 use rfsync_protocol::DeviceId;
-use rfsync_storage::{File, Folder, SyncPending};
+use rfsync_storage::{File, Folder};
 
-use crate::error::EngineError;
+use crate::{
+    error::EngineError,
+    local::{db::split_parent_and_name, pending::take_matching_pending},
+};
 
 use super::{
     diff::{SnapshotDiff, calc_diff},
@@ -246,28 +249,6 @@ fn observed_hash(entry: &FsEntry) -> &str {
     }
 }
 
-/// 경로의 `sync_pending` 기록이 지금 관측한 상태(`hash`, `deleted`)와 같을 때만 꺼낸다.
-///
-/// 받는 도중에 같은 경로의 다른 이벤트(받기 전 옛 파일, 내가 지우거나 고친 것)가 먼저 처리되면 기록은
-/// 아직 쓰일 때가 아니다. 그때 꺼내 버리면 정작 받은 파일의 이벤트에서 상대의 version을 잃고 내 수정으로 기록된다.
-/// 맞지 않으면 기록을 그대로 두고 `None`을 돌려준다. 받기에 실패하면 받는 쪽이 지운다.
-fn take_matching_pending(
-    tx: &rfsync_storage::Transaction<'_>,
-    root_id: i64,
-    path: &str,
-    hash: &str,
-    deleted: bool,
-) -> Result<Option<SyncPending>, EngineError> {
-    let Some(pending) = rfsync_storage::take_sync_pending(tx, root_id, path)? else {
-        return Ok(None);
-    };
-    if pending.hash == hash && pending.deleted == deleted {
-        return Ok(Some(pending));
-    }
-    rfsync_storage::put_sync_pending(tx, root_id, &pending)?;
-    Ok(None)
-}
-
 /// 경로 아래(경로 자신 포함) 폴더 행과 그 폴더들의 파일 행을 읽는다.
 fn folders_and_files_under(
     tx: &rfsync_storage::Transaction<'_>,
@@ -278,8 +259,4 @@ fn folders_and_files_under(
     let folder_ids: Vec<i64> = folders.iter().map(|folder| folder.id).collect();
     let files = rfsync_storage::get_files_in_folder_ids(tx, &folder_ids)?;
     Ok((folders, files))
-}
-
-fn split_parent_and_name(target_path: &str) -> (&str, &str) {
-    target_path.rsplit_once('/').unwrap_or(("", target_path))
 }

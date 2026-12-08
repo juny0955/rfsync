@@ -1,12 +1,11 @@
-//! 상대와 맞추기 위해 실제로 하는 일: 받기, 지우기, 충돌 보존, 보내 주기, 버전 합치기.
-//! 일 하나가 파일 하나다. 디스크·DB 작업과 그것을 비동기로 감싸 차례로 처리하는 코드를 같은 파일에 둔다.
+//! 상대와 맞추기 위해 실제로 하는 일: 받기, 지우기, 충돌 보존, 보내 주기.
+//! 일 하나가 파일 하나다. 디스크 작업과 그것을 비동기로 감싸 차례로 처리하는 코드를 같은 파일에 둔다.
+//! DB에 남기는 기록(`sync_pending` 등)은 직접 쓰지 않고 `local`의 함수를 부른다.
 //! `local`(내 폴더)과 `peer`(상대 연결)를 함께 쓰는 곳이며, 무엇을 할지는 정하지 않는다(그건 `plan`이 정한다).
 
 mod conflict;
 mod delete;
-mod merge;
 mod path;
-mod pending;
 mod receive;
 mod serve;
 
@@ -16,7 +15,6 @@ use rfsync_protocol::DeviceId;
 
 use crate::{error::EngineError, local::LocalRoot, peer::PeerHandle, plan::Transfers};
 
-pub(crate) use merge::merge_versions;
 pub(crate) use serve::serve_file;
 
 use self::{conflict::resolve_conflicts, delete::delete_files, receive::fetch_entries};

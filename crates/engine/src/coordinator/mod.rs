@@ -21,12 +21,13 @@ use tracing::{info, warn};
 use crate::{
     actions::{blocking, serve_file},
     error::EngineError,
-    local::{LocalRoot, all_roots, load_index, spawn_watcher},
+    local::{IndexRead, LocalRoot, all_roots, load_index, spawn_watcher},
     peer::{FileOffer, PeerEvent, PeerHandle, SharedIndex},
-    plan::changed_entries,
 };
 
 pub(crate) use self::state::RootState;
+
+const LOCAL_CHANGED_BUF_LEN: usize = 1024;
 
 /// 세션 이벤트와 내 폴더의 변화를 받아 내 파일 목록을 상대와 맞추는 상태.
 pub(crate) struct Coordinator {
@@ -64,6 +65,8 @@ impl Coordinator {
     }
 
     pub(crate) async fn run(mut self, mut inbox: Inbox) {
+        let mut local_changed_buf = Vec::with_capacity(LOCAL_CHANGED_BUF_LEN);
+
         loop {
             let changed = tokio::select! {
                 event = inbox.events.recv() => {
@@ -81,8 +84,16 @@ impl Coordinator {
                         },
                     }
                 }
-                // 신호 올때마다 DB Read
-                Some(share_id) = inbox.local_changed.recv() => self.on_local_changed(share_id).await,
+                1.. = inbox.local_changed.recv_many(&mut local_changed_buf, LOCAL_CHANGED_BUF_LEN) => {
+                    let share_set = local_changed_buf.drain(..).collect::<HashSet<_>>();
+
+                    let mut changed = false;
+                    for share in share_set {
+                        changed |= self.on_local_changed(share).await
+                    }
+
+                    changed
+                }
                 Some(()) = inbox.root_added.recv() => self.on_root_added().await
             };
 
@@ -177,12 +188,14 @@ impl Coordinator {
     }
 
     /// 새 루트의 watcher를 띄우고 등록한다
-    fn start_root(&mut self, root: LocalRoot, index: Vec<Entry>) -> bool {
+    fn start_root(&mut self, root: LocalRoot, index: IndexRead) -> bool {
         match spawn_watcher(&self.db_path, &root, self.local_signal.clone(), self.me) {
             Ok(()) => {
                 info!("새로운 루트를 감시합니다: {}", root.path.display());
-                self.roots
-                    .insert(root.share_id, RootState::new(root, index));
+                self.roots.insert(
+                    root.share_id,
+                    RootState::new(root, index.entries, index.last_seq),
+                );
                 true
             }
             Err(e) => {
@@ -192,40 +205,32 @@ impl Coordinator {
         }
     }
 
-    /// 내 폴더가 바뀌었다. DB에서 목록을 다시 읽어 직전 목록과 비교하고, 바뀐 항목을 연결된 상대 모두에게 보낸다.
+    /// 내 root 변경
+    /// DB에서 last_seq 이후 목록을 읽어 목록에 합치고 모든 상대에게 알림
     async fn on_local_changed(&mut self, share_id: ShareId) -> bool {
-        let db_path: PathBuf = self.db_path.clone();
-
         let state = match self.roots.get_mut(&share_id) {
             Some(state) => state,
             None => return false,
         };
 
+        let db_path = self.db_path.clone();
         let root_id = state.root.id;
-        let new_index = match blocking(move || load_index(&db_path, root_id)).await {
-            Ok(new_index) => new_index,
+        let last_seq = state.last_seq;
+        let index = match blocking(move || load_index(&db_path, root_id, last_seq)).await {
+            Ok(index) => index,
             Err(e) => {
                 warn!("바뀐 파일 목록을 읽지 못했습니다: {e}");
                 return false;
             }
         };
 
-        let changed = changed_entries(&state.index, &new_index);
-        state.index = new_index;
-        if changed.is_empty() {
+        if index.entries.is_empty() {
             return false;
         }
-        info!("내 파일 {}개가 바뀌어 상대에게 알립니다", changed.len());
 
-        // 보내지 못한 상대는 연결이 끝난 것이므로 목록에서 뺀다.
-        let mut alive = Vec::with_capacity(state.peers.len());
-        for peer in state.peers.drain(..) {
-            if peer.send_update(share_id, changed.clone()).await.is_ok() {
-                alive.push(peer);
-            }
-        }
-        state.peers = alive;
+        let changes = state.apply_changes(index);
 
+        state.send_changes_peers(changes).await;
         true
     }
 
@@ -248,7 +253,7 @@ pub(crate) fn indexes_by_share(
 fn load_new_roots(
     db_path: &Path,
     known: &HashSet<ShareId>,
-) -> Result<Vec<(LocalRoot, Vec<Entry>)>, EngineError> {
+) -> Result<Vec<(LocalRoot, IndexRead)>, EngineError> {
     let local_roots = all_roots(db_path)?;
 
     let mut new_roots = Vec::new();
@@ -257,8 +262,8 @@ fn load_new_roots(
             continue;
         }
 
-        let index = match load_index(db_path, local.id) {
-            Ok(index) => index,
+        let index = match load_index(db_path, local.id, 0) {
+            Ok(new) => new,
             Err(e) => {
                 warn!("새로운 루트 추가 실패: {} {e}", local.id);
                 continue;
