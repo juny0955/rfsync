@@ -2,7 +2,10 @@ use rfsync_protocol::Message;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::{local::LocalRoot, peer::FileOffer};
+use crate::{
+    local::{IndexRead, LocalRoot},
+    peer::FileOffer,
+};
 
 /// 테스트에서 등록하는 루트의 share.
 fn share() -> ShareId {
@@ -329,4 +332,95 @@ async fn 쌓인_신호를_합쳐도_다른_share의_변경을_빠뜨리지_않�
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(peer_a.control.try_recv().is_err());
     assert!(peer_b.control.try_recv().is_err());
+}
+
+/// `share()`의 루트를 `index` 목록과 `last_seq` 책갈피로 가진 상태.
+fn root_state(index: Vec<Entry>, last_seq: i64) -> RootState {
+    let root = LocalRoot {
+        id: 1,
+        path: PathBuf::new(),
+        share_id: share(),
+    };
+    RootState::new(root, index, last_seq)
+}
+
+fn paths(entries: &[Entry]) -> Vec<&str> {
+    entries.iter().map(|entry| entry.path.as_str()).collect()
+}
+
+#[test]
+fn 내용이_바뀐_파일은_그_자리만_바꾸고_보낼_목록에_넣는다() {
+    let mut state = root_state(vec![entry("a.txt"), entry("b.txt"), entry("c.txt")], 3);
+    let mut changed = entry("b.txt");
+    changed.hash = [1; 32];
+
+    let send = state.apply_changes(IndexRead {
+        entries: vec![changed.clone()],
+        last_seq: 7,
+    });
+
+    assert_eq!(send, [changed.clone()]);
+    assert_eq!(state.index, [entry("a.txt"), changed, entry("c.txt")]);
+    assert_eq!(state.last_seq, 7);
+}
+
+#[test]
+fn 삭제_표시가_바뀐_파일도_보낼_목록에_넣는다() {
+    let mut state = root_state(vec![entry("a.txt")], 1);
+    let mut gone = entry("a.txt");
+    gone.deleted = true;
+
+    let send = state.apply_changes(IndexRead {
+        entries: vec![gone.clone()],
+        last_seq: 2,
+    });
+
+    assert_eq!(send, [gone.clone()]);
+    assert_eq!(state.index, [gone]);
+}
+
+#[test]
+fn 새_파일은_경로순_자리에_넣고_보낼_목록에_넣는다() {
+    let mut state = root_state(vec![entry("a.txt"), entry("c.txt")], 2);
+
+    let send = state.apply_changes(IndexRead {
+        entries: vec![entry("b.txt"), entry("d.txt")],
+        last_seq: 4,
+    });
+
+    assert_eq!(paths(&send), ["b.txt", "d.txt"]);
+    assert_eq!(paths(&state.index), ["a.txt", "b.txt", "c.txt", "d.txt"]);
+}
+
+#[test]
+fn 버전만_바뀐_파일은_목록에만_반영하고_보내지_않는다() {
+    let mut state = root_state(vec![entry("a.txt")], 1);
+    let mut merged = entry("a.txt");
+    merged.version.bump(DeviceId::from_cert(b"other"));
+
+    let send = state.apply_changes(IndexRead {
+        entries: vec![merged.clone()],
+        last_seq: 2,
+    });
+
+    assert!(send.is_empty());
+    assert_eq!(state.index, [merged]);
+}
+
+#[test]
+fn 바뀐_것이_없으면_목록은_그대로이고_책갈피는_뒤로_가지_않는다() {
+    let mut state = root_state(vec![entry("a.txt")], 5);
+
+    let send = state.apply_changes(IndexRead {
+        entries: Vec::new(),
+        last_seq: 5,
+    });
+    assert!(send.is_empty());
+    assert_eq!(state.index, [entry("a.txt")]);
+
+    state.apply_changes(IndexRead {
+        entries: Vec::new(),
+        last_seq: 3,
+    });
+    assert_eq!(state.last_seq, 5);
 }

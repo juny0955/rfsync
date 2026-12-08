@@ -23,7 +23,6 @@ use crate::{
     error::EngineError,
     local::{IndexRead, LocalRoot, all_roots, load_index, spawn_watcher},
     peer::{FileOffer, PeerEvent, PeerHandle, SharedIndex},
-    plan::changed_entries,
 };
 
 pub(crate) use self::state::RootState;
@@ -206,7 +205,8 @@ impl Coordinator {
         }
     }
 
-    /// 내 폴더가 바뀌었다. DB에서 목록을 다시 읽어 직전 목록과 비교하고, 바뀐 항목을 연결된 상대 모두에게 보낸다.
+    /// 내 root 변경
+    /// DB에서 last_seq 이후 목록을 읽어 목록에 합치고 모든 상대에게 알림
     async fn on_local_changed(&mut self, share_id: ShareId) -> bool {
         let state = match self.roots.get_mut(&share_id) {
             Some(state) => state,
@@ -215,32 +215,22 @@ impl Coordinator {
 
         let db_path = self.db_path.clone();
         let root_id = state.root.id;
-        let _last_seq = state.last_seq;
-        let index = match blocking(move || load_index(&db_path, root_id, 0)).await {
-            Ok(new) => new,
+        let last_seq = state.last_seq;
+        let index = match blocking(move || load_index(&db_path, root_id, last_seq)).await {
+            Ok(index) => index,
             Err(e) => {
                 warn!("바뀐 파일 목록을 읽지 못했습니다: {e}");
                 return false;
             }
         };
-        state.last_seq = index.last_seq;
 
-        let changed = changed_entries(&state.index, &index.entries);
-        state.index = index.entries;
-        if changed.is_empty() {
+        if index.entries.is_empty() {
             return false;
         }
-        info!("내 파일 {}개가 바뀌어 상대에게 알립니다", changed.len());
 
-        // 보내지 못한 상대는 연결이 끝난 것이므로 목록에서 뺀다.
-        let mut alive = Vec::with_capacity(state.peers.len());
-        for peer in state.peers.drain(..) {
-            if peer.send_update(share_id, changed.clone()).await.is_ok() {
-                alive.push(peer);
-            }
-        }
-        state.peers = alive;
+        let changes = state.apply_changes(index);
 
+        state.send_changes_peers(changes).await;
         true
     }
 
