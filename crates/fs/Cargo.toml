@@ -2,6 +2,7 @@
 name = "rfsync-fs"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 
 [dependencies]
 notify = "9.0.0"
