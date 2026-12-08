@@ -15,10 +15,17 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/juny0955/rfsync"
 
 [workspace.dependencies]
+rfsync-protocol = { path = "crates/protocol", version = "0.1.0" }
+rfsync-fs = { path = "crates/fs", version = "0.1.0" }
+rfsync-storage = { path = "crates/storage", version = "0.1.0" }
+rfsync-network = { path = "crates/network", version = "0.1.0" }
+rfsync-ipc = { path = "crates/ipc", version = "0.1.0" }
+rfsync-engine = { path = "crates/engine", version = "0.1.0" }
 thiserror = "2.0.21"
-blake3 = "1.8.7"
+blake3 = "1.8.9"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = [ "env-filter" ] }
 uuid = { version = "1.29.3", features = ["v4"] }

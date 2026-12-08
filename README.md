@@ -22,7 +22,7 @@
 
 | 구성 요소 | 설명 |
 | --- | --- |
-| `daemon` | 동기화를 수행하는 백그라운드 프로세스. 폴더 감시, 장치 연결, 파일 전송을 맡습니다. |
+| `rfsyncd` | 동기화를 수행하는 백그라운드 프로세스. 폴더 감시, 장치 연결, 파일 전송을 맡습니다. |
 | `rfsync` (CLI) | 실행 중인 데몬에 Unix 소켓으로 명령을 보냅니다. |
 
 ## 요구 사항
@@ -34,8 +34,8 @@
 ## 빌드
 
 ```sh
-cargo build --release -p cli -p daemon
-# target/release/rfsync, target/release/daemon
+cargo build --release -p rfsync -p rfsync-daemon
+# target/release/rfsync, target/release/rfsyncd
 ```
 
 Docker로 두 노드를 띄워 시험해 볼 수도 있습니다: `docker/compose.yaml`
@@ -49,7 +49,7 @@ Docker로 두 노드를 띄워 시험해 볼 수도 있습니다: `docker/compos
 
 ```sh
 mkdir -p ~/rfsync-run && cd ~/rfsync-run
-/path/to/daemon
+/path/to/rfsyncd
 ```
 
 **2. 페어링** — 접속을 받을 쪽(VPS)이 코드를 만들고, 로컬이 그 주소로 접속합니다.

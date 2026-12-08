@@ -1,14 +1,19 @@
 [package]
-name = "cli"
+name = "rfsync"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Self-hosted bidirectional folder sync between your own devices (CLI)"
+readme = "../../README.md"
+keywords = ["sync", "p2p", "quic", "self-hosted"]
+categories = ["command-line-utilities", "filesystem"]
 
 [[bin]]
 name = "rfsync"
 path = "src/main.rs"
 
 [dependencies]
-rfsync-engine = { path = "../../crates/engine" }
-rfsync-ipc = { path = "../../crates/ipc" }
+rfsync-engine.workspace = true
+rfsync-ipc.workspace = true
 clap = { version = "4", features = ["derive"] }

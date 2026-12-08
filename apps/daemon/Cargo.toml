@@ -1,10 +1,19 @@
 [package]
-name = "daemon"
+name = "rfsync-daemon"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Self-hosted bidirectional folder sync between your own devices (daemon)"
+readme = "../../README.md"
+keywords = ["sync", "p2p", "quic", "self-hosted"]
+categories = ["command-line-utilities", "filesystem"]
+
+[[bin]]
+name = "rfsyncd"
+path = "src/main.rs"
 
 [dependencies]
-rfsync-engine = { path = "../../crates/engine" }
+rfsync-engine.workspace = true
 tokio = { version = "1.54.1", features = [ "macros", "rt", "signal", "time" ] }
 tracing-subscriber.workspace = true

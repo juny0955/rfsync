@@ -3,6 +3,8 @@ name = "rfsync-protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "rfsync wire messages, device and share IDs, and version vectors"
 
 [dependencies]
 blake3.workspace = true

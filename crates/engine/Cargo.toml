@@ -3,13 +3,15 @@ name = "rfsync-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "rfsync sync engine: diff planning, file transfer, and conflict handling"
 
 [dependencies]
-rfsync-fs = { path = "../fs" }
-rfsync-storage = { path = "../storage" }
-rfsync-network = { path = "../network" }
-rfsync-protocol = { path = "../protocol" }
-rfsync-ipc = { path = "../ipc", features = ["async"] }
+rfsync-fs.workspace = true
+rfsync-storage.workspace = true
+rfsync-network.workspace = true
+rfsync-protocol.workspace = true
+rfsync-ipc = { workspace = true, features = ["async"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tempfile = "3.27.0"
 uuid.workspace = true
